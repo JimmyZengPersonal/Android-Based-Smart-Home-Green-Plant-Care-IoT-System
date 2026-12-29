@@ -6,6 +6,9 @@ public class PlantData {
     private float lightLevel;
     private String lightStatus;
     private String lightSensorStatus;
+    private boolean lightAutoMode;
+    private int lightThreshold;
+    private int lightDuration;
     private int soilMoistureRaw;
     private int soilMoisturePercent;
     private String soilStatus;
@@ -13,6 +16,13 @@ public class PlantData {
     private boolean pumpAutoMode;
     private int pumpThreshold;
     private int pumpDuration;
+    private String climateStatus;
+    private boolean climateAutoMode;
+    private float tempMinThreshold;
+    private float tempMaxThreshold;
+    private float humidityMinThreshold;
+    private float humidityMaxThreshold;
+    private int climateDuration;
     private long timestamp;
     private String ip;
     private String status;
@@ -58,6 +68,30 @@ public class PlantData {
 
     public void setLightSensorStatus(String lightSensorStatus) {
         this.lightSensorStatus = lightSensorStatus;
+    }
+
+    public boolean isLightAutoMode() {
+        return lightAutoMode;
+    }
+
+    public void setLightAutoMode(boolean lightAutoMode) {
+        this.lightAutoMode = lightAutoMode;
+    }
+
+    public int getLightThreshold() {
+        return lightThreshold;
+    }
+
+    public void setLightThreshold(int lightThreshold) {
+        this.lightThreshold = lightThreshold;
+    }
+
+    public int getLightDuration() {
+        return lightDuration;
+    }
+
+    public void setLightDuration(int lightDuration) {
+        this.lightDuration = lightDuration;
     }
 
     public int getSoilMoistureRaw() {
@@ -142,5 +176,69 @@ public class PlantData {
 
     public boolean isPumpOn() {
         return "ON".equals(pumpStatus);
+    }
+
+    public boolean isLightOn() {
+        return "ON".equals(lightStatus);
+    }
+
+    public String getClimateStatus() {
+        return climateStatus;
+    }
+
+    public void setClimateStatus(String climateStatus) {
+        this.climateStatus = climateStatus;
+    }
+
+    public boolean isClimateAutoMode() {
+        return climateAutoMode;
+    }
+
+    public void setClimateAutoMode(boolean climateAutoMode) {
+        this.climateAutoMode = climateAutoMode;
+    }
+
+    public float getTempMinThreshold() {
+        return tempMinThreshold;
+    }
+
+    public void setTempMinThreshold(float tempMinThreshold) {
+        this.tempMinThreshold = tempMinThreshold;
+    }
+
+    public float getTempMaxThreshold() {
+        return tempMaxThreshold;
+    }
+
+    public void setTempMaxThreshold(float tempMaxThreshold) {
+        this.tempMaxThreshold = tempMaxThreshold;
+    }
+
+    public float getHumidityMinThreshold() {
+        return humidityMinThreshold;
+    }
+
+    public void setHumidityMinThreshold(float humidityMinThreshold) {
+        this.humidityMinThreshold = humidityMinThreshold;
+    }
+
+    public float getHumidityMaxThreshold() {
+        return humidityMaxThreshold;
+    }
+
+    public void setHumidityMaxThreshold(float humidityMaxThreshold) {
+        this.humidityMaxThreshold = humidityMaxThreshold;
+    }
+
+    public int getClimateDuration() {
+        return climateDuration;
+    }
+
+    public void setClimateDuration(int climateDuration) {
+        this.climateDuration = climateDuration;
+    }
+
+    public boolean isClimateOn() {
+        return "ON".equals(climateStatus);
     }
 }
