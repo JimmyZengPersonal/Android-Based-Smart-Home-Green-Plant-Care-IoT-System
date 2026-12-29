@@ -78,22 +78,128 @@ public class SettingsFragment extends Fragment {
         String savedUrl = prefs.getString("server_url", "");
         String savedNodeUrl = prefs.getString("node_server_url", "");
 
-        if (!savedUrl.isEmpty() && isConnected) {
-            statusTextView.setText("连接成功");
-            statusTextView.setTextColor(getResources().getColor(android.R.color.holo_green_dark));
-        } else if (savedUrl.isEmpty()) {
+        // 检查设备连接状态
+        if (!savedUrl.isEmpty()) {
+            if (isConnected) {
+                // 验证连接是否仍然有效
+                verifyConnectionStatus();
+            } else {
+                statusTextView.setText("连接断开");
+                statusTextView.setTextColor(getResources().getColor(android.R.color.holo_red_dark));
+            }
+        } else {
             statusTextView.setText("请连接设备");
             statusTextView.setTextColor(getResources().getColor(android.R.color.holo_red_dark));
         }
 
+        // 检查存储服务器连接状态
         if (!savedNodeUrl.isEmpty()) {
             int count = plantDataDao.getDataCount();
-            nodeServerStatusTextView.setText("已配置: " + savedNodeUrl + " (本地数据: " + count + " 条)");
-            nodeServerStatusTextView.setTextColor(getResources().getColor(android.R.color.holo_green_dark));
+            // 验证存储服务器是否仍然可达
+            verifyNodeServerConnectionStatus(savedNodeUrl, count);
         } else {
             nodeServerStatusTextView.setText("请配置服务器地址");
             nodeServerStatusTextView.setTextColor(getResources().getColor(android.R.color.holo_red_dark));
         }
+    }
+
+    private void verifyConnectionStatus() {
+        if (!isFragmentActive || getActivity() == null || TextUtils.isEmpty(currentServerUrl)) {
+            return;
+        }
+
+        new Thread(() -> {
+            try {
+                String apiUrl = currentServerUrl + "/data";
+                okhttp3.OkHttpClient client = new okhttp3.OkHttpClient.Builder()
+                        .connectTimeout(2, java.util.concurrent.TimeUnit.SECONDS)
+                        .readTimeout(2, java.util.concurrent.TimeUnit.SECONDS)
+                        .build();
+
+                okhttp3.Request request = new okhttp3.Request.Builder()
+                        .url(apiUrl)
+                        .get()
+                        .addHeader("Connection", "close")
+                        .build();
+
+                okhttp3.Response response = client.newCall(request).execute();
+                if (response.isSuccessful()) {
+                    String body = response.body().string();
+                    response.close();
+                    if (body.contains("temperature") && body.contains("humidity")) {
+                        // 连接仍然有效
+                        if (isFragmentActive && getActivity() != null) {
+                            requireActivity().runOnUiThread(() -> {
+                                statusTextView.setText("连接成功");
+                                statusTextView.setTextColor(getResources().getColor(android.R.color.holo_green_dark));
+                            });
+                        }
+                        return;
+                    }
+                }
+                response.close();
+            } catch (Exception e) {
+                // 连接失败
+            }
+
+            // 连接失败，更新状态
+            if (isFragmentActive && getActivity() != null) {
+                requireActivity().runOnUiThread(() -> {
+                    isConnected = false;
+                    statusTextView.setText("连接断开");
+                    statusTextView.setTextColor(getResources().getColor(android.R.color.holo_red_dark));
+                });
+            }
+        }).start();
+    }
+
+    private void verifyNodeServerConnectionStatus(String serverUrl, int localDataCount) {
+        if (!isFragmentActive || getActivity() == null || TextUtils.isEmpty(serverUrl)) {
+            return;
+        }
+
+        new Thread(() -> {
+            try {
+                String apiUrl = serverUrl + "/health";
+                okhttp3.OkHttpClient client = new okhttp3.OkHttpClient.Builder()
+                        .connectTimeout(2, java.util.concurrent.TimeUnit.SECONDS)
+                        .readTimeout(2, java.util.concurrent.TimeUnit.SECONDS)
+                        .build();
+
+                okhttp3.Request request = new okhttp3.Request.Builder()
+                        .url(apiUrl)
+                        .get()
+                        .addHeader("Connection", "close")
+                        .build();
+
+                okhttp3.Response response = client.newCall(request).execute();
+                if (response.isSuccessful()) {
+                    String body = response.body().string();
+                    response.close();
+                    if (body.contains("status") && body.contains("ok")) {
+                        // 存储服务器仍然可达
+                        if (isFragmentActive && getActivity() != null) {
+                            requireActivity().runOnUiThread(() -> {
+                                nodeServerStatusTextView.setText("已配置: " + serverUrl + " (本地数据: " + localDataCount + " 条)");
+                                nodeServerStatusTextView.setTextColor(getResources().getColor(android.R.color.holo_green_dark));
+                            });
+                        }
+                        return;
+                    }
+                }
+                response.close();
+            } catch (Exception e) {
+                // 连接失败
+            }
+
+            // 存储服务器不可达，更新状态
+            if (isFragmentActive && getActivity() != null) {
+                requireActivity().runOnUiThread(() -> {
+                    nodeServerStatusTextView.setText("服务器连接中断: " + serverUrl + " (本地数据: " + localDataCount + " 条)");
+                    nodeServerStatusTextView.setTextColor(getResources().getColor(android.R.color.holo_red_dark));
+                });
+            }
+        }).start();
     }
 
     private void initViews(View view) {
@@ -362,7 +468,7 @@ public class SettingsFragment extends Fragment {
 
     private boolean testNodeServerIPFast(String ip) {
         try {
-            String url = "http://" + ip + ":3000/health";  // 使用健康检查接口
+            String url = "http://" + ip + ":3000/health";  // 使用服务器健康检查接口
 
             okhttp3.OkHttpClient client = new okhttp3.OkHttpClient.Builder()
                     .connectTimeout(500, java.util.concurrent.TimeUnit.MILLISECONDS)  // 减少超时时间
@@ -387,59 +493,7 @@ public class SettingsFragment extends Fragment {
         return false;
     }
 
-    private boolean testIP(String ip) {
-        try {
-            String url = "http://" + ip + "/data";
 
-            okhttp3.OkHttpClient client = new okhttp3.OkHttpClient.Builder()
-                    .connectTimeout(1, java.util.concurrent.TimeUnit.SECONDS)
-                    .readTimeout(1, java.util.concurrent.TimeUnit.SECONDS)
-                    .build();
-
-            okhttp3.Request request = new okhttp3.Request.Builder()
-                    .url(url)
-                    .get()
-                    .addHeader("Connection", "close")
-                    .build();
-
-            okhttp3.Response response = client.newCall(request).execute();
-            if (response.isSuccessful()) {
-                String body = response.body().string();
-                response.close();
-                return body.contains("temperature") && body.contains("humidity");
-            }
-            response.close();
-        } catch (Exception e) {
-        }
-        return false;
-    }
-
-    private boolean testNodeServerIP(String ip) {
-        try {
-            String url = "http://" + ip + ":3000/health";  // 使用健康检查接口
-
-            okhttp3.OkHttpClient client = new okhttp3.OkHttpClient.Builder()
-                    .connectTimeout(1, java.util.concurrent.TimeUnit.SECONDS)
-                    .readTimeout(1, java.util.concurrent.TimeUnit.SECONDS)
-                    .build();
-
-            okhttp3.Request request = new okhttp3.Request.Builder()
-                    .url(url)
-                    .get()
-                    .addHeader("Connection", "close")
-                    .build();
-
-            okhttp3.Response response = client.newCall(request).execute();
-            if (response.isSuccessful()) {
-                String body = response.body().string();
-                response.close();
-                return body.contains("status") && body.contains("ok");
-            }
-            response.close();
-        } catch (Exception e) {
-        }
-        return false;
-    }
 
     private void connectSuccess(String url, String mode) {
         if (!isFragmentActive || getActivity() == null) {
@@ -517,9 +571,10 @@ public class SettingsFragment extends Fragment {
                     return;
                 }
                 requireActivity().runOnUiThread(() -> {
+                    isConnected = false;
                     statusTextView.setText("连接失败: " + error);
                     statusTextView.setTextColor(getResources().getColor(android.R.color.holo_red_dark));
-                    Toast.makeText(requireContext(), "连接失败: " + error, Toast.LENGTH_LONG).show();
+                    Toast.makeText(requireContext(), "连接失败: " + error, Toast.LENGTH_SHORT).show();
                 });
             }
         });

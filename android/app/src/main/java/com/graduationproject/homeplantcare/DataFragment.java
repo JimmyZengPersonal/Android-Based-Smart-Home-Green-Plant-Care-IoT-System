@@ -41,8 +41,8 @@ public class DataFragment extends Fragment {
     private Button refreshButton;
 
     private String serverUrl = "";
-    private PlantDatabaseHelper dbHelper;
-    private PlantDataDao plantDataDao;
+    private PlantDatabaseHelper dbHelper;//
+    private PlantDataDao plantDataDao;//
 
 
     private String getServerUrl() {
@@ -74,8 +74,8 @@ public class DataFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         initViews(view);
-        dbHelper = new PlantDatabaseHelper(requireContext());
-        plantDataDao = new PlantDataDao(dbHelper);
+        dbHelper = new PlantDatabaseHelper(requireContext());//
+        plantDataDao = new PlantDataDao(dbHelper);//
         if (!serverUrl.isEmpty()) {
             fetchData();
         }

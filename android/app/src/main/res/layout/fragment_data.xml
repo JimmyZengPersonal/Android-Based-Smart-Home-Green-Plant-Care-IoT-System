@@ -175,7 +175,7 @@
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_marginBottom="6dp"
-            android:layout_weight="1.15"
+            android:layout_weight="1.2"
             android:clickable="true"
             android:focusable="true"
             android:foreground="?attr/selectableItemBackground"
@@ -376,36 +376,57 @@
 
     <LinearLayout
         android:id="@+id/bottomContainer"
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
+        android:orientation="vertical"
         android:layout_marginBottom="8dp"
-        android:gravity="center_vertical"
+        android:layout_marginHorizontal="16dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent">
 
         <TextView
-            android:id="@+id/updateTimeTextView"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="最后更新: --"
+            android:layout_marginBottom="4dp"
+            android:text="点击任意卡片查看历史数据"
             android:textSize="12sp"
-            android:textColor="#95A5A6" />
+            android:textColor="#7F8C8D"
+            android:gravity="center" />
 
-        <Button
-            android:id="@+id/refreshButton"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:text="🔄 刷新"
-            android:textSize="12sp"
-            android:textColor="#2E7D32"
-            android:background="@android:color/transparent"
-            android:paddingHorizontal="4dp"
-            android:paddingVertical="1dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp" />
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/updateTimeTextView"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="最后更新: --"
+                android:textSize="12sp"
+                android:textColor="#7F8C8D"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1" />
+
+            <Button
+                android:id="@+id/refreshButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="🔄 刷新"
+                android:textSize="12sp"
+                android:textColor="#2E7D32"
+                android:background="@android:color/transparent"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="4dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp" />
+
+        </LinearLayout>
 
     </LinearLayout>
 
