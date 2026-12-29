@@ -1,10 +1,13 @@
 package com.graduationproject.homeplantcare;
 
+import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
+import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
@@ -17,7 +20,6 @@ import com.github.mikephil.charting.data.Entry;
 import com.github.mikephil.charting.data.LineData;
 import com.github.mikephil.charting.data.LineDataSet;
 import com.github.mikephil.charting.formatter.ValueFormatter;
-import com.github.mikephil.charting.highlight.Highlight;
 import com.google.android.material.button.MaterialButton;
 
 import java.text.ParseException;
@@ -34,8 +36,12 @@ public class HistoryDataFragment extends Fragment {
     private LineChart lightChart;
     private TextView emptyTextView;
     private MaterialButton backButton;
+    private TextView loadingTextView;
+
     private PlantDatabaseHelper dbHelper;
     private PlantDataDao plantDataDao;
+    private String nodeServerUrl = "";
+    private boolean isFragmentActive = false;
 
     @Nullable
     @Override
@@ -46,16 +52,23 @@ public class HistoryDataFragment extends Fragment {
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
-        initViews(view);
         dbHelper = new PlantDatabaseHelper(requireContext());
         plantDataDao = new PlantDataDao(dbHelper);
+        initViews(view);
+        loadNodeServerUrl();
     }
 
     @Override
     public void onResume() {
         super.onResume();
-        // 每次进入页面时刷新数据
+        isFragmentActive = true;
         loadHistoryData();
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        isFragmentActive = false;
     }
 
     private void initViews(View view) {
@@ -65,6 +78,7 @@ public class HistoryDataFragment extends Fragment {
         lightChart = view.findViewById(R.id.lightChart);
         emptyTextView = view.findViewById(R.id.emptyTextView);
         backButton = view.findViewById(R.id.backButton);
+        loadingTextView = view.findViewById(R.id.loadingTextView);
 
         backButton.setOnClickListener(v -> {
             if (getActivity() != null) {
@@ -73,18 +87,123 @@ public class HistoryDataFragment extends Fragment {
         });
     }
 
-    private void loadHistoryData() {
-        List<PlantDataDao.HistoryData> dataList = plantDataDao.getHistoryDataWithTimestamp();
+    private void loadNodeServerUrl() {
+        if (getActivity() != null) {
+            SharedPreferences prefs = getActivity().getSharedPreferences("PlantCarePrefs", getActivity().MODE_PRIVATE);
+            nodeServerUrl = prefs.getString("node_server_url", "");
+        }
+    }
 
-        if (dataList.isEmpty()) {
-            emptyTextView.setVisibility(View.VISIBLE);
-            tempChart.setVisibility(View.GONE);
-            humidityChart.setVisibility(View.GONE);
-            soilChart.setVisibility(View.GONE);
-            lightChart.setVisibility(View.GONE);
+    private void loadHistoryData() {
+        showLoading();
+        loadLocalData();
+
+        if (!TextUtils.isEmpty(nodeServerUrl)) {
+            syncDataInBackground();
+        }
+    }
+
+    private void syncDataInBackground() {
+        ApiClient.fetchHistoryData(nodeServerUrl, 0, new ApiClient.HistoryDataCallback() {
+            @Override
+            public void onSuccess(List<ApiClient.HistoryDataFromServer> dataList) {
+                if (!isFragmentActive || getActivity() == null) {
+                    return;
+                }
+                getActivity().runOnUiThread(() -> {
+                    // 智能同步：只插入新数据，不清理旧数据
+                    int insertedCount = plantDataDao.batchInsertFromServer(dataList);
+                    if (insertedCount > 0) {
+                        Toast.makeText(requireContext(), "数据已同步，新增 " + insertedCount + " 条记录", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(requireContext(), "数据已同步，无新增记录", Toast.LENGTH_SHORT).show();
+                    }
+                    refreshCharts();
+                });
+            }
+
+            @Override
+            public void onFailure(String error) {
+                if (isFragmentActive && getActivity() != null) {
+                    getActivity().runOnUiThread(() -> {
+                        Toast.makeText(requireContext(), "数据同步失败: " + error, Toast.LENGTH_SHORT).show();
+                    });
+                }
+            }
+        });
+    }
+
+    private void refreshCharts() {
+        if (!isFragmentActive || getActivity() == null) {
             return;
         }
 
+        new Thread(() -> {
+            List<PlantDataDao.HistoryData> dataList = plantDataDao.getHistoryDataWithTimestamp();
+
+            if (getActivity() != null) {
+                getActivity().runOnUiThread(() -> {
+                    if (dataList != null && !dataList.isEmpty()) {
+                        showChartsFromLocal(dataList);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void loadLocalData() {
+        if (!isFragmentActive || getActivity() == null) {
+            return;
+        }
+
+        if (loadingTextView != null) {
+            loadingTextView.setText("正在加载数据...");
+        }
+
+        new Thread(() -> {
+            List<PlantDataDao.HistoryData> dataList = plantDataDao.getHistoryDataWithTimestamp();
+
+            if (getActivity() != null) {
+                getActivity().runOnUiThread(() -> {
+                    hideLoading();
+                    if (dataList == null || dataList.isEmpty()) {
+                        showEmpty("暂无历史数据\n请在设置页面配置服务器并同步数据");
+                        return;
+                    }
+                    showChartsFromLocal(dataList);
+                });
+            }
+        }).start();
+    }
+
+    private void showLoading() {
+        if (loadingTextView != null) {
+            loadingTextView.setVisibility(View.VISIBLE);
+            loadingTextView.setText("正在加载数据...");
+        }
+        emptyTextView.setVisibility(View.GONE);
+        tempChart.setVisibility(View.GONE);
+        humidityChart.setVisibility(View.GONE);
+        soilChart.setVisibility(View.GONE);
+        lightChart.setVisibility(View.GONE);
+    }
+
+    private void hideLoading() {
+        if (loadingTextView != null) {
+            loadingTextView.setVisibility(View.GONE);
+        }
+    }
+
+    private void showEmpty(String message) {
+        emptyTextView.setText(message);
+        emptyTextView.setVisibility(View.VISIBLE);
+        tempChart.setVisibility(View.GONE);
+        humidityChart.setVisibility(View.GONE);
+        soilChart.setVisibility(View.GONE);
+        lightChart.setVisibility(View.GONE);
+    }
+
+    private void showChartsFromLocal(List<PlantDataDao.HistoryData> dataList) {
         emptyTextView.setVisibility(View.GONE);
         tempChart.setVisibility(View.VISIBLE);
         humidityChart.setVisibility(View.VISIBLE);
@@ -122,7 +241,7 @@ public class HistoryDataFragment extends Fragment {
         LineDataSet dataSet = new LineDataSet(entries, "环境温度 (°C)");
         dataSet.setColor(getResources().getColor(android.R.color.holo_red_light));
         dataSet.setLineWidth(2f);
-        dataSet.setCircleRadius(1.5f);
+        dataSet.setCircleRadius(2f);
         dataSet.setDrawValues(false);
 
         LineData lineData = new LineData(dataSet);
@@ -131,9 +250,8 @@ public class HistoryDataFragment extends Fragment {
             LineDataSet minThresholdSet = new LineDataSet(minThresholdEntries, "适宜温度下限");
             minThresholdSet.setColor(getResources().getColor(android.R.color.holo_blue_dark));
             minThresholdSet.setLineWidth(2f);
-            minThresholdSet.setCircleRadius(1f);
+            minThresholdSet.setDrawCircles(false);
             minThresholdSet.setDrawValues(false);
-            minThresholdSet.enableDashedLine(10f, 5f, 0f);
             lineData.addDataSet(minThresholdSet);
         }
 
@@ -141,9 +259,8 @@ public class HistoryDataFragment extends Fragment {
             LineDataSet maxThresholdSet = new LineDataSet(maxThresholdEntries, "适宜温度上限");
             maxThresholdSet.setColor(getResources().getColor(android.R.color.holo_orange_dark));
             maxThresholdSet.setLineWidth(2f);
-            maxThresholdSet.setCircleRadius(1f);
+            maxThresholdSet.setDrawCircles(false);
             maxThresholdSet.setDrawValues(false);
-            maxThresholdSet.enableDashedLine(10f, 5f, 0f);
             lineData.addDataSet(maxThresholdSet);
         }
 
@@ -172,7 +289,7 @@ public class HistoryDataFragment extends Fragment {
         LineDataSet dataSet = new LineDataSet(entries, "空气湿度 (%)");
         dataSet.setColor(getResources().getColor(android.R.color.holo_blue_light));
         dataSet.setLineWidth(2f);
-        dataSet.setCircleRadius(1.5f);
+        dataSet.setCircleRadius(2f);
         dataSet.setDrawValues(false);
 
         LineData lineData = new LineData(dataSet);
@@ -181,9 +298,8 @@ public class HistoryDataFragment extends Fragment {
             LineDataSet minThresholdSet = new LineDataSet(minThresholdEntries, "适宜湿度下限");
             minThresholdSet.setColor(getResources().getColor(android.R.color.holo_purple));
             minThresholdSet.setLineWidth(2f);
-            minThresholdSet.setCircleRadius(1f);
+            minThresholdSet.setDrawCircles(false);
             minThresholdSet.setDrawValues(false);
-            minThresholdSet.enableDashedLine(10f, 5f, 0f);
             lineData.addDataSet(minThresholdSet);
         }
 
@@ -191,9 +307,8 @@ public class HistoryDataFragment extends Fragment {
             LineDataSet maxThresholdSet = new LineDataSet(maxThresholdEntries, "适宜湿度上限");
             maxThresholdSet.setColor(getResources().getColor(android.R.color.holo_green_dark));
             maxThresholdSet.setLineWidth(2f);
-            maxThresholdSet.setCircleRadius(1f);
+            maxThresholdSet.setDrawCircles(false);
             maxThresholdSet.setDrawValues(false);
-            maxThresholdSet.enableDashedLine(10f, 5f, 0f);
             lineData.addDataSet(maxThresholdSet);
         }
 
@@ -219,7 +334,7 @@ public class HistoryDataFragment extends Fragment {
         LineDataSet dataSet = new LineDataSet(entries, "土壤湿度 (%)");
         dataSet.setColor(getResources().getColor(android.R.color.holo_green_light));
         dataSet.setLineWidth(2f);
-        dataSet.setCircleRadius(1.5f);
+        dataSet.setCircleRadius(2f);
         dataSet.setDrawValues(false);
 
         LineData lineData = new LineData(dataSet);
@@ -228,9 +343,8 @@ public class HistoryDataFragment extends Fragment {
             LineDataSet minThresholdSet = new LineDataSet(minThresholdEntries, "适宜湿度下限");
             minThresholdSet.setColor(getResources().getColor(android.R.color.holo_orange_dark));
             minThresholdSet.setLineWidth(2f);
-            minThresholdSet.setCircleRadius(1f);
+            minThresholdSet.setDrawCircles(false);
             minThresholdSet.setDrawValues(false);
-            minThresholdSet.enableDashedLine(10f, 5f, 0f);
             lineData.addDataSet(minThresholdSet);
         }
 
@@ -238,9 +352,8 @@ public class HistoryDataFragment extends Fragment {
             LineDataSet maxThresholdSet = new LineDataSet(maxThresholdEntries, "适宜湿度上限");
             maxThresholdSet.setColor(getResources().getColor(android.R.color.holo_blue_dark));
             maxThresholdSet.setLineWidth(2f);
-            maxThresholdSet.setCircleRadius(1f);
+            maxThresholdSet.setDrawCircles(false);
             maxThresholdSet.setDrawValues(false);
-            maxThresholdSet.enableDashedLine(10f, 5f, 0f);
             lineData.addDataSet(maxThresholdSet);
         }
 
@@ -266,7 +379,7 @@ public class HistoryDataFragment extends Fragment {
         LineDataSet dataSet = new LineDataSet(entries, "光照强度 (lux)");
         dataSet.setColor(getResources().getColor(android.R.color.holo_orange_light));
         dataSet.setLineWidth(2f);
-        dataSet.setCircleRadius(1.5f);
+        dataSet.setCircleRadius(2f);
         dataSet.setDrawValues(false);
 
         LineData lineData = new LineData(dataSet);
@@ -275,9 +388,8 @@ public class HistoryDataFragment extends Fragment {
             LineDataSet minThresholdSet = new LineDataSet(minThresholdEntries, "适宜光照下限");
             minThresholdSet.setColor(getResources().getColor(android.R.color.holo_purple));
             minThresholdSet.setLineWidth(2f);
-            minThresholdSet.setCircleRadius(1f);
+            minThresholdSet.setDrawCircles(false);
             minThresholdSet.setDrawValues(false);
-            minThresholdSet.enableDashedLine(10f, 5f, 0f);
             lineData.addDataSet(minThresholdSet);
         }
 
@@ -285,9 +397,8 @@ public class HistoryDataFragment extends Fragment {
             LineDataSet maxThresholdSet = new LineDataSet(maxThresholdEntries, "适宜光照上限");
             maxThresholdSet.setColor(getResources().getColor(android.R.color.holo_red_dark));
             maxThresholdSet.setLineWidth(2f);
-            maxThresholdSet.setCircleRadius(1f);
+            maxThresholdSet.setDrawCircles(false);
             maxThresholdSet.setDrawValues(false);
-            maxThresholdSet.enableDashedLine(10f, 5f, 0f);
             lineData.addDataSet(maxThresholdSet);
         }
 
@@ -332,14 +443,29 @@ public class HistoryDataFragment extends Fragment {
     }
 
     private String formatTimestamp(String timestamp) {
+        if (timestamp == null || timestamp.isEmpty()) {
+            return "";
+        }
         try {
-            SimpleDateFormat inputFormat = new SimpleDateFormat("yyyyMMddHHmmss", Locale.getDefault());
+            SimpleDateFormat inputFormat;
             SimpleDateFormat outputFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault());
+
+            if (timestamp.contains("T")) {
+                inputFormat = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.getDefault());
+                inputFormat.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            } else if (timestamp.length() == 14) {
+                inputFormat = new SimpleDateFormat("yyyyMMddHHmmss", Locale.getDefault());
+            } else {
+                inputFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
+            }
+
             Date date = inputFormat.parse(timestamp);
-            return outputFormat.format(date);
+            if (date != null) {
+                return outputFormat.format(date);
+            }
         } catch (ParseException e) {
             e.printStackTrace();
-            return timestamp;
         }
+        return timestamp;
     }
 }

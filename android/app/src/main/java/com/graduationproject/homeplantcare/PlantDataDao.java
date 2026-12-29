@@ -223,14 +223,6 @@ public class PlantDataDao {
         }
     }
 
-    public void deleteOldData(long beforeTime) {
-        SQLiteDatabase db = dbHelper.getWritableDatabase();
-        // 将时间戳转换为相同格式的字符串
-        String timestampStr = new java.text.SimpleDateFormat("yyyyMMddHHmmss").format(new java.util.Date(beforeTime));
-        int deleted = db.delete(PlantDatabaseHelper.TABLE_NAME, PlantDatabaseHelper.COLUMN_TIMESTAMP + " < ?", new String[]{timestampStr});
-        Log.d(TAG, "Deleted " + deleted + " old records");
-    }
-
     public int getDataCount() {
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         Cursor cursor = db.rawQuery("SELECT COUNT(*) FROM " + PlantDatabaseHelper.TABLE_NAME, null);
@@ -241,5 +233,52 @@ public class PlantDataDao {
             cursor.close();
         }
         return count;
+    }
+
+    public int batchInsertFromServer(List<ApiClient.HistoryDataFromServer> serverDataList) {
+        if (serverDataList == null || serverDataList.isEmpty()) {
+            Log.d(TAG, "No data to insert");
+            return 0;
+        }
+
+        SQLiteDatabase db = dbHelper.getWritableDatabase();
+        db.beginTransaction();
+        int insertedCount = 0;
+        try {
+            for (ApiClient.HistoryDataFromServer serverData : serverDataList) {
+                // 检查数据是否已存在，避免重复插入
+                String selection = PlantDatabaseHelper.COLUMN_TIMESTAMP + " = ?";
+                String[] selectionArgs = {serverData.getTimestamp()};
+                Cursor cursor = db.query(PlantDatabaseHelper.TABLE_NAME, null, selection, selectionArgs, null, null, null);
+
+                if (cursor != null && cursor.getCount() == 0) {
+                    // 数据不存在，插入新记录
+                    ContentValues values = new ContentValues();
+                    values.put(PlantDatabaseHelper.COLUMN_TIMESTAMP, serverData.getTimestamp());
+                    values.put(PlantDatabaseHelper.COLUMN_TEMPERATURE, serverData.getTemperature());
+                    values.put(PlantDatabaseHelper.COLUMN_HUMIDITY, serverData.getHumidity());
+                    values.put(PlantDatabaseHelper.COLUMN_SOIL_MOISTURE, serverData.getSoilMoisturePercent());
+                    values.put(PlantDatabaseHelper.COLUMN_SOIL_RAW, serverData.getSoilMoistureRaw());
+                    values.put(PlantDatabaseHelper.COLUMN_LIGHT_LEVEL, serverData.getLightLevel());
+                    values.put(PlantDatabaseHelper.COLUMN_PUMP_THRESHOLD, serverData.getPumpThreshold());
+                    values.put(PlantDatabaseHelper.COLUMN_TEMP_MIN_THRESHOLD, serverData.getTempMinThreshold());
+                    values.put(PlantDatabaseHelper.COLUMN_TEMP_MAX_THRESHOLD, serverData.getTempMaxThreshold());
+                    values.put(PlantDatabaseHelper.COLUMN_HUMIDITY_MIN_THRESHOLD, serverData.getHumidityMinThreshold());
+                    values.put(PlantDatabaseHelper.COLUMN_HUMIDITY_MAX_THRESHOLD, serverData.getHumidityMaxThreshold());
+                    values.put(PlantDatabaseHelper.COLUMN_LIGHT_THRESHOLD, serverData.getLightThreshold());
+                    db.insert(PlantDatabaseHelper.TABLE_NAME, null, values);
+                    insertedCount++;
+                }
+
+                if (cursor != null) {
+                    cursor.close();
+                }
+            }
+            db.setTransactionSuccessful();
+            Log.d(TAG, "Batch inserted " + insertedCount + " new records, skipped " + (serverDataList.size() - insertedCount) + " duplicates");
+        } finally {
+            db.endTransaction();
+        }
+        return insertedCount;
     }
 }

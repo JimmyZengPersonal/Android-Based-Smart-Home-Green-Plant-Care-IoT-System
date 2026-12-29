@@ -2,13 +2,13 @@ package com.graduationproject.homeplantcare;
 
 import android.content.SharedPreferences;
 import android.os.Bundle;
-import android.os.Handler;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -16,12 +16,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.Response;
-
-import java.io.IOException;
-import java.util.concurrent.TimeUnit;
+import java.util.List;
 
 public class SettingsFragment extends Fragment {
 
@@ -30,14 +25,19 @@ public class SettingsFragment extends Fragment {
     private Button connectButton;
     private TextView statusTextView;
 
-    private String currentServerUrl = "";
-    private boolean isConnected = false;
-    private boolean isAutoRefresh = false;
-    private boolean isFragmentActive = false;
-    private Handler autoRefreshHandler;
-    private Runnable autoRefreshRunnable;
+    private EditText nodeServerUrlEditText;
+    private Button autoDiscoverNodeServerButton;
+    private Button saveNodeServerButton;
+    private TextView nodeServerStatusTextView;
+    private ProgressBar syncProgressBar;
 
-    private static final int AUTO_REFRESH_INTERVAL = 5000;
+    private String currentServerUrl = "";
+    private String currentNodeServerUrl = "";
+    private boolean isConnected = false;
+    private boolean isFragmentActive = false;
+
+    private PlantDatabaseHelper dbHelper;
+    private PlantDataDao plantDataDao;
 
     @Nullable
     @Override
@@ -49,20 +49,12 @@ public class SettingsFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
+        dbHelper = new PlantDatabaseHelper(requireContext());
+        plantDataDao = new PlantDataDao(dbHelper);
+
         initViews(view);
         setupListeners();
         loadSavedServerUrl();
-
-        autoRefreshHandler = new Handler();
-        autoRefreshRunnable = new Runnable() {
-            @Override
-            public void run() {
-                if (isConnected && isAutoRefresh) {
-                    fetchSensorData();
-                    autoRefreshHandler.postDelayed(this, AUTO_REFRESH_INTERVAL);
-                }
-            }
-        };
     }
 
     @Override
@@ -84,6 +76,7 @@ public class SettingsFragment extends Fragment {
         }
         SharedPreferences prefs = requireActivity().getSharedPreferences("PlantCarePrefs", requireActivity().MODE_PRIVATE);
         String savedUrl = prefs.getString("server_url", "");
+        String savedNodeUrl = prefs.getString("node_server_url", "");
 
         if (!savedUrl.isEmpty() && isConnected) {
             statusTextView.setText("连接成功");
@@ -92,6 +85,15 @@ public class SettingsFragment extends Fragment {
             statusTextView.setText("请连接设备");
             statusTextView.setTextColor(getResources().getColor(android.R.color.holo_red_dark));
         }
+
+        if (!savedNodeUrl.isEmpty()) {
+            int count = plantDataDao.getDataCount();
+            nodeServerStatusTextView.setText("已配置: " + savedNodeUrl + " (本地数据: " + count + " 条)");
+            nodeServerStatusTextView.setTextColor(getResources().getColor(android.R.color.holo_green_dark));
+        } else {
+            nodeServerStatusTextView.setText("请配置服务器地址");
+            nodeServerStatusTextView.setTextColor(getResources().getColor(android.R.color.holo_red_dark));
+        }
     }
 
     private void initViews(View view) {
@@ -99,21 +101,80 @@ public class SettingsFragment extends Fragment {
         autoDiscoverButton = view.findViewById(R.id.autoDiscoverButton);
         connectButton = view.findViewById(R.id.connectButton);
         statusTextView = view.findViewById(R.id.statusTextView);
+
+        nodeServerUrlEditText = view.findViewById(R.id.nodeServerUrlEditText);
+        autoDiscoverNodeServerButton = view.findViewById(R.id.autoDiscoverNodeServerButton);
+        saveNodeServerButton = view.findViewById(R.id.saveNodeServerButton);
+        nodeServerStatusTextView = view.findViewById(R.id.nodeServerStatusTextView);
+        syncProgressBar = view.findViewById(R.id.syncProgressBar);
     }
 
     private void setupListeners() {
         autoDiscoverButton.setOnClickListener(v -> autoDiscoverDevices());
         connectButton.setOnClickListener(v -> connectToServer());
+        autoDiscoverNodeServerButton.setOnClickListener(v -> autoDiscoverNodeServer());
+        saveNodeServerButton.setOnClickListener(v -> connectAndSyncNodeServer());
     }
 
     private void loadSavedServerUrl() {
         SharedPreferences prefs = requireActivity().getSharedPreferences("PlantCarePrefs", requireActivity().MODE_PRIVATE);
         String savedUrl = prefs.getString("server_url", "");
+        String savedNodeUrl = prefs.getString("node_server_url", "");
+
         serverUrlEditText.setText(savedUrl);
+        nodeServerUrlEditText.setText(savedNodeUrl);
 
         if (!savedUrl.isEmpty()) {
             currentServerUrl = savedUrl;
         }
+        if (!savedNodeUrl.isEmpty()) {
+            currentNodeServerUrl = savedNodeUrl;
+            notifyNodeServerUrlChanged(savedNodeUrl);
+            autoSyncFromNodeServer();
+        }
+    }
+
+    private void autoSyncFromNodeServer() {
+        if (TextUtils.isEmpty(currentNodeServerUrl)) {
+            return;
+        }
+
+        nodeServerStatusTextView.setText("正在自动同步数据...");
+        nodeServerStatusTextView.setTextColor(getResources().getColor(android.R.color.holo_orange_dark));
+
+        ApiClient.fetchHistoryData(currentNodeServerUrl, 0, new ApiClient.HistoryDataCallback() {
+            @Override
+            public void onSuccess(List<ApiClient.HistoryDataFromServer> dataList) {
+                if (!isFragmentActive || getActivity() == null) {
+                    return;
+                }
+                requireActivity().runOnUiThread(() -> {
+                    // 智能同步：只插入新数据，不清理旧数据
+                    int insertedCount = plantDataDao.batchInsertFromServer(dataList);
+                    int count = plantDataDao.getDataCount();
+
+                    nodeServerStatusTextView.setText("已配置: " + currentNodeServerUrl + " (本地数据: " + count + " 条)");
+                    nodeServerStatusTextView.setTextColor(getResources().getColor(android.R.color.holo_green_dark));
+                    if (insertedCount > 0) {
+                        Toast.makeText(requireContext(), "数据已自动同步，新增 " + insertedCount + " 条记录", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(requireContext(), "数据已同步，无新增记录", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
+
+            @Override
+            public void onFailure(String error) {
+                if (!isFragmentActive || getActivity() == null) {
+                    return;
+                }
+                requireActivity().runOnUiThread(() -> {
+                    int count = plantDataDao.getDataCount();
+                    nodeServerStatusTextView.setText("已配置: " + currentNodeServerUrl + " (本地数据: " + count + " 条)");
+                    nodeServerStatusTextView.setTextColor(getResources().getColor(android.R.color.holo_green_dark));
+                });
+            }
+        });
     }
 
     private void saveServerUrl(String url) {
@@ -123,9 +184,22 @@ public class SettingsFragment extends Fragment {
                 .apply();
     }
 
+    private void saveNodeServerUrlToPrefs(String url) {
+        requireActivity().getSharedPreferences("PlantCarePrefs", requireActivity().MODE_PRIVATE)
+                .edit()
+                .putString("node_server_url", url)
+                .apply();
+    }
+
     private void notifyServerUrlChanged(String url) {
         if (getActivity() instanceof MainActivity) {
             ((MainActivity) getActivity()).onServerUrlChanged(url);
+        }
+    }
+
+    private void notifyNodeServerUrlChanged(String url) {
+        if (getActivity() instanceof MainActivity) {
+            ((MainActivity) getActivity()).onNodeServerUrlChanged(url);
         }
     }
 
@@ -135,24 +209,49 @@ public class SettingsFragment extends Fragment {
         Toast.makeText(requireContext(), "正在搜索设备...", Toast.LENGTH_SHORT).show();
 
         new Thread(() -> {
-            if (testIP("192.168.4.1")) {
+            // 首先测试AP模式默认IP
+            if (testIPFast("192.168.4.1")) {
                 connectSuccess("http://192.168.4.1", "AP模式");
                 return;
             }
 
-            String[] ipSegments = {"192.168.1", "192.168.0", "192.168.50"};
+            // 并行搜索所有网段的所有IP
+            String[] ipSegments = {"192.168.43", "192.168.1", "192.168.0", "192.168.4"};
+            java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(ipSegments.length * 256);
+            java.util.concurrent.atomic.AtomicReference<String> foundIp = new java.util.concurrent.atomic.AtomicReference<>();
 
             for (String segment : ipSegments) {
                 for (int i = 1; i <= 256; i++) {
-                    if (!isFragmentActive) {
-                        return;
-                    }
-                    String ip = segment + "." + i;
-                    if (testIP(ip)) {
-                        connectSuccess("http://" + ip, "客户端模式");
-                        return;
-                    }
+                    final String ip = segment + "." + i;
+                    new Thread(() -> {
+                        try {
+                            if (!isFragmentActive || foundIp.get() != null) {
+                                latch.countDown();
+                                return;
+                            }
+                            if (testIPFast(ip)) {
+                                foundIp.set(ip);
+                            }
+                        } finally {
+                            latch.countDown();
+                        }
+                    }).start();
                 }
+            }
+
+            try {
+                // 等待所有搜索线程完成，最多等待15秒
+                latch.await(15, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+
+            String ip = foundIp.get();
+            if (ip != null && isFragmentActive && getActivity() != null) {
+                requireActivity().runOnUiThread(() -> {
+                    connectSuccess("http://" + ip, "客户端模式");
+                });
+                return;
             }
 
             if (!isFragmentActive || getActivity() == null) {
@@ -169,29 +268,175 @@ public class SettingsFragment extends Fragment {
         }).start();
     }
 
-    private boolean testIP(String ip) {
+    private boolean testIPFast(String ip) {
         try {
             String url = "http://" + ip + "/data";
 
-            OkHttpClient client = new OkHttpClient.Builder()
-                    .connectTimeout(1, TimeUnit.SECONDS)
-                    .readTimeout(1, TimeUnit.SECONDS)
+            okhttp3.OkHttpClient client = new okhttp3.OkHttpClient.Builder()
+                    .connectTimeout(500, java.util.concurrent.TimeUnit.MILLISECONDS)  // 减少超时时间
+                    .readTimeout(500, java.util.concurrent.TimeUnit.MILLISECONDS)
                     .build();
 
-            Request request = new Request.Builder()
+            okhttp3.Request request = new okhttp3.Request.Builder()
                     .url(url)
                     .get()
                     .addHeader("Connection", "close")
                     .build();
 
-            Response response = client.newCall(request).execute();
+            okhttp3.Response response = client.newCall(request).execute();
             if (response.isSuccessful()) {
                 String body = response.body().string();
                 response.close();
                 return body.contains("temperature") && body.contains("humidity");
             }
             response.close();
-        } catch (IOException | RuntimeException e) {
+        } catch (Exception e) {
+        }
+        return false;
+    }
+
+    private void autoDiscoverNodeServer() {
+        nodeServerStatusTextView.setText("正在搜索存储服务器...");
+        nodeServerStatusTextView.setTextColor(getResources().getColor(android.R.color.holo_orange_dark));
+        Toast.makeText(requireContext(), "正在搜索存储服务器...", Toast.LENGTH_SHORT).show();
+
+        new Thread(() -> {
+            // 测试AP模式默认IP
+            if (testNodeServerIPFast("192.168.4.2")) {
+                connectNodeServerSuccess("http://192.168.4.2:3000");
+                return;
+            }
+
+            // 并行搜索所有网段的所有IP
+            String[] ipSegments = {"192.168.43", "192.168.1", "192.168.0", "192.168.4"};
+            java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(ipSegments.length * 256);
+            java.util.concurrent.atomic.AtomicReference<String> foundIp = new java.util.concurrent.atomic.AtomicReference<>();
+
+            for (String segment : ipSegments) {
+                for (int i = 1; i <= 256; i++) {
+                    final String ip = segment + "." + i;
+                    new Thread(() -> {
+                        try {
+                            if (!isFragmentActive || foundIp.get() != null) {
+                                latch.countDown();
+                                return;
+                            }
+                            if (testNodeServerIPFast(ip)) {
+                                foundIp.set(ip);
+                            }
+                        } finally {
+                            latch.countDown();
+                        }
+                    }).start();
+                }
+            }
+
+            try {
+                // 等待所有搜索线程完成，最多等待15秒
+                latch.await(15, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+
+            String ip = foundIp.get();
+            if (ip != null && isFragmentActive && getActivity() != null) {
+                requireActivity().runOnUiThread(() -> {
+                    connectNodeServerSuccess("http://" + ip + ":3000");
+                });
+                return;
+            }
+
+            if (!isFragmentActive || getActivity() == null) {
+                return;
+            }
+
+            requireActivity().runOnUiThread(() -> {
+                nodeServerStatusTextView.setText("未找到存储服务器，请手动输入地址");
+                nodeServerStatusTextView.setTextColor(getResources().getColor(android.R.color.holo_red_dark));
+                Toast.makeText(requireContext(),
+                        "未自动发现存储服务器\n请手动输入服务器地址",
+                        Toast.LENGTH_SHORT).show();
+            });
+        }).start();
+    }
+
+    private boolean testNodeServerIPFast(String ip) {
+        try {
+            String url = "http://" + ip + ":3000/health";  // 使用健康检查接口
+
+            okhttp3.OkHttpClient client = new okhttp3.OkHttpClient.Builder()
+                    .connectTimeout(500, java.util.concurrent.TimeUnit.MILLISECONDS)  // 减少超时时间
+                    .readTimeout(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .build();
+
+            okhttp3.Request request = new okhttp3.Request.Builder()
+                    .url(url)
+                    .get()
+                    .addHeader("Connection", "close")
+                    .build();
+
+            okhttp3.Response response = client.newCall(request).execute();
+            if (response.isSuccessful()) {
+                String body = response.body().string();
+                response.close();
+                return body.contains("status") && body.contains("ok");
+            }
+            response.close();
+        } catch (Exception e) {
+        }
+        return false;
+    }
+
+    private boolean testIP(String ip) {
+        try {
+            String url = "http://" + ip + "/data";
+
+            okhttp3.OkHttpClient client = new okhttp3.OkHttpClient.Builder()
+                    .connectTimeout(1, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(1, java.util.concurrent.TimeUnit.SECONDS)
+                    .build();
+
+            okhttp3.Request request = new okhttp3.Request.Builder()
+                    .url(url)
+                    .get()
+                    .addHeader("Connection", "close")
+                    .build();
+
+            okhttp3.Response response = client.newCall(request).execute();
+            if (response.isSuccessful()) {
+                String body = response.body().string();
+                response.close();
+                return body.contains("temperature") && body.contains("humidity");
+            }
+            response.close();
+        } catch (Exception e) {
+        }
+        return false;
+    }
+
+    private boolean testNodeServerIP(String ip) {
+        try {
+            String url = "http://" + ip + ":3000/health";  // 使用健康检查接口
+
+            okhttp3.OkHttpClient client = new okhttp3.OkHttpClient.Builder()
+                    .connectTimeout(1, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(1, java.util.concurrent.TimeUnit.SECONDS)
+                    .build();
+
+            okhttp3.Request request = new okhttp3.Request.Builder()
+                    .url(url)
+                    .get()
+                    .addHeader("Connection", "close")
+                    .build();
+
+            okhttp3.Response response = client.newCall(request).execute();
+            if (response.isSuccessful()) {
+                String body = response.body().string();
+                response.close();
+                return body.contains("status") && body.contains("ok");
+            }
+            response.close();
+        } catch (Exception e) {
         }
         return false;
     }
@@ -205,6 +450,18 @@ public class SettingsFragment extends Fragment {
             statusTextView.setText("发现" + mode + "设备");
             Toast.makeText(requireContext(), "发现" + mode + "设备", Toast.LENGTH_SHORT).show();
             connectToServer();
+        });
+    }
+
+    private void connectNodeServerSuccess(String url) {
+        if (!isFragmentActive || getActivity() == null) {
+            return;
+        }
+        requireActivity().runOnUiThread(() -> {
+            nodeServerUrlEditText.setText(url);
+            nodeServerStatusTextView.setText("发现存储服务器");
+            Toast.makeText(requireContext(), "发现存储服务器", Toast.LENGTH_SHORT).show();
+            connectAndSyncNodeServer();
         });
     }
 
@@ -268,25 +525,56 @@ public class SettingsFragment extends Fragment {
         });
     }
 
-    private void fetchSensorData() {
-        if (!isFragmentActive || getActivity() == null) {
-            return;
-        }
-        if (TextUtils.isEmpty(currentServerUrl)) {
+    private void connectAndSyncNodeServer() {
+        String nodeUrl = nodeServerUrlEditText.getText().toString().trim();
+
+        if (TextUtils.isEmpty(nodeUrl)) {
+            Toast.makeText(requireContext(), "请输入服务器地址", Toast.LENGTH_SHORT).show();
             return;
         }
 
-        String apiUrl = currentServerUrl + "/data";
+        if (!nodeUrl.startsWith("http://") && !nodeUrl.startsWith("https://")) {
+            nodeUrl = "http://" + nodeUrl;
+        }
 
-        ApiClient.fetchSensorData(apiUrl, new ApiClient.ApiCallback() {
+        if (nodeUrl.endsWith("/")) {
+            nodeUrl = nodeUrl.substring(0, nodeUrl.length() - 1);
+        }
+
+        if (!nodeUrl.matches(".*:\\d+.*")) {
+            nodeUrl = nodeUrl + ":3000";
+        }
+
+        currentNodeServerUrl = nodeUrl;
+
+        saveNodeServerButton.setEnabled(false);
+        syncProgressBar.setVisibility(View.VISIBLE);
+        nodeServerStatusTextView.setText("正在连接服务器并同步数据...");
+        nodeServerStatusTextView.setTextColor(getResources().getColor(android.R.color.holo_orange_dark));
+
+        ApiClient.fetchHistoryData(currentNodeServerUrl, 0, new ApiClient.HistoryDataCallback() {
             @Override
-            public void onSuccess(PlantData data) {
+            public void onSuccess(List<ApiClient.HistoryDataFromServer> dataList) {
                 if (!isFragmentActive || getActivity() == null) {
                     return;
                 }
                 requireActivity().runOnUiThread(() -> {
-                    statusTextView.setText("数据更新成功");
-                    statusTextView.setTextColor(getResources().getColor(android.R.color.holo_green_dark));
+                    saveNodeServerUrlToPrefs(currentNodeServerUrl);
+                    notifyNodeServerUrlChanged(currentNodeServerUrl);
+
+                    // 智能同步：只插入新数据，不清理旧数据
+                    int insertedCount = plantDataDao.batchInsertFromServer(dataList);
+                    int count = plantDataDao.getDataCount();
+
+                    saveNodeServerButton.setEnabled(true);
+                    syncProgressBar.setVisibility(View.GONE);
+                    nodeServerStatusTextView.setText("配置成功! 本地数据: " + count + " 条");
+                    nodeServerStatusTextView.setTextColor(getResources().getColor(android.R.color.holo_green_dark));
+                    if (insertedCount > 0) {
+                        Toast.makeText(requireContext(), "配置成功，新增 " + insertedCount + " 条记录", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(requireContext(), "配置成功，无新增记录", Toast.LENGTH_SHORT).show();
+                    }
                 });
             }
 
@@ -296,18 +584,13 @@ public class SettingsFragment extends Fragment {
                     return;
                 }
                 requireActivity().runOnUiThread(() -> {
-                    statusTextView.setText("获取失败: " + error);
-                    statusTextView.setTextColor(getResources().getColor(android.R.color.holo_red_dark));
+                    saveNodeServerButton.setEnabled(true);
+                    syncProgressBar.setVisibility(View.GONE);
+                    nodeServerStatusTextView.setText("配置失败: " + error);
+                    nodeServerStatusTextView.setTextColor(getResources().getColor(android.R.color.holo_red_dark));
+                    Toast.makeText(requireContext(), "配置失败: " + error, Toast.LENGTH_LONG).show();
                 });
             }
         });
-    }
-
-    @Override
-    public void onDestroyView() {
-        super.onDestroyView();
-        if (autoRefreshHandler != null) {
-            autoRefreshHandler.removeCallbacks(autoRefreshRunnable);
-        }
     }
 }
