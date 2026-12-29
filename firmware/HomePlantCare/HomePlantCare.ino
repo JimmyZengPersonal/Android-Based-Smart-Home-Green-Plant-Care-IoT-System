@@ -5,11 +5,25 @@
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
+#include <EEPROM.h>
+#include <ESP.h>
 
-// Wi-Fi 配置 - 客户端模式
-const char* ssid = "YOUR_WIFI_SSID";
-const char* password = "YOUR_WIFI_PASSWORD";
+// EEPROM配置
+#define EEPROM_SIZE 512
+#define CONFIG_START_ADDR 0
+#define CONFIG_MAGIC 0xAA55
 
+// WiFi配置数据结构
+struct WiFiConfig {
+  uint16_t magic;        // 配置标识符
+  char ssid[32];         // WiFi名称
+  char password[64];     // WiFi密码
+  bool configured;       // 是否已配置
+};
+
+WiFiConfig wifiConfig;
+
+// 没有配置WIFI时直接进入AP模式
 // AP模式配置
 const char* ap_ssid = "ESP32_Plant";
 const char* ap_password = "YOUR_AP_PASSWORD";
@@ -41,7 +55,9 @@ DHT dht(DHTPIN, DHTTYPE);
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 
 // 继电器配置
-#define RELAY_PIN 27          // 使用GPIO27控制继电器
+#define PUMP_RELAY_PIN 27      // 水泵继电器控制引脚
+#define LIGHT_RELAY_PIN 26     // 补光灯继电器控制引脚
+#define CLIMATE_RELAY_PIN 25   // 温湿度控制器继电器控制引脚
 
 // Web 服务器
 WebServer server(80);
@@ -59,7 +75,7 @@ bool isAPMode = false;         // true = AP模式, false = 客户端模式
 
 // Wi-Fi重连相关变量
 unsigned long lastWiFiCheck = 0;
-const unsigned long wifiCheckInterval = 10000;  // 每10秒检查一次Wi-Fi状态
+const unsigned long wifiCheckInterval = 5000;  // 每5秒检查一次Wi-Fi状态
 unsigned int wifiReconnectAttempts = 0;
 const unsigned int maxReconnectAttempts = 3;    // 最大重连尝试次数
 
@@ -98,6 +114,66 @@ unsigned long minClimateInterval = 60000; // 最小间隔时间（毫秒）
 #define BH1750_POWER_ON      0x01
 #define BH1750_RESET         0x07
 #define BH1750_CONT_HIGH_RES 0x10  // 连续高分辨率模式
+
+// EEPROM配置管理函数
+void initEEPROM() {
+  EEPROM.begin(EEPROM_SIZE);
+  Serial.println("✅ EEPROM初始化完成");
+}
+
+// 从EEPROM读取WiFi配置
+bool readWiFiConfig() {
+  EEPROM.get(CONFIG_START_ADDR, wifiConfig);
+  
+  // 检查配置是否有效
+  if (wifiConfig.magic == CONFIG_MAGIC && wifiConfig.configured) {
+    Serial.println("✅ 从EEPROM读取WiFi配置成功");
+    Serial.print("📶 WiFi名称: ");
+    Serial.println(wifiConfig.ssid);
+    Serial.print("🔑 WiFi密码: ");
+    Serial.println(wifiConfig.password);
+    return true;
+  } else {
+    Serial.println("❌ EEPROM中没有有效的WiFi配置");
+    return false;
+  }
+}
+
+// 保存WiFi配置到EEPROM
+bool saveWiFiConfig(const char* ssid, const char* password) {
+  // 填充配置结构
+  wifiConfig.magic = CONFIG_MAGIC;
+  strncpy(wifiConfig.ssid, ssid, sizeof(wifiConfig.ssid) - 1);
+  wifiConfig.ssid[sizeof(wifiConfig.ssid) - 1] = '\0';
+  strncpy(wifiConfig.password, password, sizeof(wifiConfig.password) - 1);
+  wifiConfig.password[sizeof(wifiConfig.password) - 1] = '\0';
+  wifiConfig.configured = true;
+  
+  // 写入EEPROM
+  EEPROM.put(CONFIG_START_ADDR, wifiConfig);
+  bool success = EEPROM.commit();
+  
+  if (success) {
+    Serial.println("✅ WiFi配置已保存到EEPROM");
+    Serial.print("📶 WiFi名称: ");
+    Serial.println(wifiConfig.ssid);
+    Serial.print("🔑 WiFi密码: ");
+    Serial.println(wifiConfig.password);
+  } else {
+    Serial.println("❌ 保存WiFi配置到EEPROM失败");
+  }
+  
+  return success;
+}
+
+// 重置WiFi配置（恢复出厂设置）
+void resetWiFiConfig() {
+  wifiConfig.magic = 0;
+  wifiConfig.configured = false;
+  EEPROM.put(CONFIG_START_ADDR, wifiConfig);
+  EEPROM.commit();
+  Serial.println("🔄 WiFi配置已重置");
+}
 
 // 发送带CORS头的JSON响应
 void sendJsonWithCors(String jsonResponse) {
@@ -211,7 +287,7 @@ void controlPump() {
     // 启动水泵
     pumpStatus = true;
     pumpStartTime = millis();
-    digitalWrite(RELAY_PIN, LOW);  // 低电平触发，打开水泵
+    digitalWrite(PUMP_RELAY_PIN, LOW);  // 低电平触发，打开水泵
     Serial.println("💧 水泵启动 - 土壤干燥，开始浇水");
   }
   
@@ -231,7 +307,7 @@ void controlPump() {
 // 停止水泵
 void stopPump(String reason) {
   pumpStatus = false;
-  digitalWrite(RELAY_PIN, HIGH);  // 高电平，关闭水泵
+  digitalWrite(PUMP_RELAY_PIN, HIGH);  // 高电平，关闭水泵
   lastPumpStop = millis();
   Serial.println("💧 水泵停止 - " + reason);
 }
@@ -248,6 +324,7 @@ void controlLight() {
     // 启动补光灯
     lightStatus = true;
     lightStartTime = millis();
+    digitalWrite(LIGHT_RELAY_PIN, LOW);  // 低电平触发，打开补光灯
     Serial.println("💡 补光灯启动 - 光照不足，开始补光");
   }
   
@@ -267,6 +344,7 @@ void controlLight() {
 // 停止补光灯
 void stopLight(String reason) {
   lightStatus = false;
+  digitalWrite(LIGHT_RELAY_PIN, HIGH);  // 高电平，关闭补光灯
   lastLightStop = millis();
   Serial.println("💡 补光灯停止 - " + reason);
 }
@@ -305,6 +383,7 @@ void controlClimate() {
     // 启动温湿度控制器
     climateStatus = true;
     climateStartTime = millis();
+    digitalWrite(CLIMATE_RELAY_PIN, LOW);  // 低电平触发，打开温湿度控制器
     Serial.println("🌡️ 温湿度控制器启动 - " + reason);
   }
   
@@ -325,6 +404,7 @@ void controlClimate() {
 // 停止温湿度控制器
 void stopClimate(String reason) {
   climateStatus = false;
+  digitalWrite(CLIMATE_RELAY_PIN, HIGH);  // 高电平，关闭温湿度控制器
   lastClimateStop = millis();
   Serial.println("🌡️ 温湿度控制器停止 - " + reason);
 }
@@ -455,6 +535,7 @@ void updateOLEDConnectionStatus(const String& status) {
     display.println("----------------");
     display.print("IP: ");
     display.println(WiFi.softAPIP());
+    display.println("Access IP address to configure WiFi");
     display.println("");
     display.print("AP Name: ");
     display.println(ap_ssid);
@@ -466,10 +547,9 @@ void updateOLEDConnectionStatus(const String& status) {
     display.print("IP: ");
     display.println(WiFi.localIP());
     display.println("");
+    // 客户端模式下，WiFi配置一定是有效的
     display.print("WiFi: ");
-    display.println(ssid);
-    display.print("Pwd: ");
-    display.println(password);
+    display.println(wifiConfig.ssid);
     display.print("Status: ");
     display.println(status);
   }
@@ -510,6 +590,9 @@ void setup() {
   
   Serial.println("\n====== 🌱 家庭绿植智能养护系统 ======");
   
+  // 初始化EEPROM
+  initEEPROM();
+  
   // 初始化I2C总线（使用指定引脚）
   Wire.begin(BH1750_SDA_PIN, BH1750_SCL_PIN);
   
@@ -529,9 +612,13 @@ void setup() {
   Serial.println("✅ 土壤湿度传感器初始化完成");
   
   // 初始化继电器引脚
-  pinMode(RELAY_PIN, OUTPUT);
-  digitalWrite(RELAY_PIN, HIGH);  // 初始关闭水泵（高电平）
-  Serial.println("✅ 继电器初始化完成");
+  pinMode(PUMP_RELAY_PIN, OUTPUT);
+  digitalWrite(PUMP_RELAY_PIN, HIGH);  // 初始关闭水泵（高电平）
+  pinMode(LIGHT_RELAY_PIN, OUTPUT);
+  digitalWrite(LIGHT_RELAY_PIN, HIGH);  // 初始关闭补光灯（高电平）
+  pinMode(CLIMATE_RELAY_PIN, OUTPUT);
+  digitalWrite(CLIMATE_RELAY_PIN, HIGH);  // 初始关闭温湿度控制器（高电平）
+  Serial.println("✅ 三个继电器初始化完成");
   
   // 初始化OLED显示屏
   if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
@@ -547,23 +634,32 @@ void setup() {
     display.display();
   }
   
-  // 尝试连接Wi-Fi（客户端模式）
-  Serial.println("\n📡 尝试连接Wi-Fi...");
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(ssid, password);
+  // WiFi连接逻辑
+  bool wifiConnected = false;
   
-  Serial.print("连接Wi-Fi: ");
-  Serial.println(ssid);
-  
-  int attempts = 0;
-  while (WiFi.status() != WL_CONNECTED && attempts < 20) {
-    delay(500);
-    Serial.print(".");
-    attempts++;
+  // 尝试从EEPROM读取配置并连接
+  if (readWiFiConfig()) {
+    Serial.println("\n📡 尝试使用EEPROM配置连接Wi-Fi...");
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(wifiConfig.ssid, wifiConfig.password);
+    
+    Serial.print("连接Wi-Fi: ");
+    Serial.println(wifiConfig.ssid);
+    
+    int attempts = 0;
+    while (WiFi.status() != WL_CONNECTED && attempts < 20) {
+      delay(500);
+      Serial.print(".");
+      attempts++;
+    }
+    
+    if (WiFi.status() == WL_CONNECTED) {
+      wifiConnected = true;
+    }
   }
   
   Serial.println();
-  if (WiFi.status() == WL_CONNECTED) {
+  if (wifiConnected) {
     // 客户端模式连接成功
     isAPMode = false;
     Serial.println("✅ Wi-Fi连接成功（客户端模式）");
@@ -576,7 +672,8 @@ void setup() {
     // 使用新函数更新OLED显示
     updateOLEDConnectionStatus("Connected");
   } else {
-    // 客户端模式失败，启动AP模式
+    // 没有有效配置或连接失败，直接进入AP模式
+    Serial.println("❌ 没有有效的WiFi配置，进入AP模式");
     switchToAPMode();
   }
   
@@ -587,7 +684,7 @@ void setup() {
   server.on("/control/pump/on", []() {
     pumpAutoMode = false;  // 切换到手动模式
     pumpStatus = true;
-    digitalWrite(RELAY_PIN, LOW);
+    digitalWrite(PUMP_RELAY_PIN, LOW);
     Serial.println("💧 手动开启水泵");
     String jsonResponse = "{\"status\":\"success\",\"message\":\"水泵已开启\"}";
     server.send(200, "application/json", jsonResponse);
@@ -596,7 +693,7 @@ void setup() {
   server.on("/control/pump/off", []() {
     pumpAutoMode = false;  // 切换到手动模式
     pumpStatus = false;
-    digitalWrite(RELAY_PIN, HIGH);
+    digitalWrite(PUMP_RELAY_PIN, HIGH);
     Serial.println("💧 手动关闭水泵");
     String jsonResponse = "{\"status\":\"success\",\"message\":\"水泵已关闭\"}";
     server.send(200, "application/json", jsonResponse);
@@ -646,6 +743,7 @@ void setup() {
   server.on("/control/light/on", []() {
     lightAutoMode = false;  // 切换到手动模式
     lightStatus = true;
+    digitalWrite(LIGHT_RELAY_PIN, LOW);
     Serial.println("💡 手动开启补光灯");
     String jsonResponse = "{\"status\":\"success\",\"message\":\"补光灯已开启\"}";
     server.send(200, "application/json", jsonResponse);
@@ -654,6 +752,7 @@ void setup() {
   server.on("/control/light/off", []() {
     lightAutoMode = false;  // 切换到手动模式
     lightStatus = false;
+    digitalWrite(LIGHT_RELAY_PIN, HIGH);
     Serial.println("💡 手动关闭补光灯");
     String jsonResponse = "{\"status\":\"success\",\"message\":\"补光灯已关闭\"}";
     server.send(200, "application/json", jsonResponse);
@@ -703,6 +802,7 @@ void setup() {
   server.on("/control/climate/on", []() {
     climateAutoMode = false;  // 切换到手动模式
     climateStatus = true;
+    digitalWrite(CLIMATE_RELAY_PIN, LOW);
     Serial.println("🌡️ 手动开启温湿度控制器");
     String jsonResponse = "{\"status\":\"success\",\"message\":\"温湿度控制器已开启\"}";
     server.send(200, "application/json", jsonResponse);
@@ -711,6 +811,7 @@ void setup() {
   server.on("/control/climate/off", []() {
     climateAutoMode = false;  // 切换到手动模式
     climateStatus = false;
+    digitalWrite(CLIMATE_RELAY_PIN, HIGH);
     Serial.println("🌡️ 手动关闭温湿度控制器");
     String jsonResponse = "{\"status\":\"success\",\"message\":\"温湿度控制器已关闭\"}";
     server.send(200, "application/json", jsonResponse);
@@ -784,6 +885,117 @@ void setup() {
     }
   });
   
+  // 根路径 - WiFi配置页面（AP模式下）
+  server.on("/", []() {
+    // AP模式下显示WiFi配置页面
+    String html = "<!DOCTYPE html>"
+                  "<html lang='zh-CN'>"
+                  "<head>"
+                  "<meta charset='UTF-8'>"
+                  "<meta name='viewport' content='width=device-width, initial-scale=1.0'>"
+                  "<title>WiFi配置 - 家庭绿植养护系统</title>"
+                  "<style>"
+                  "body { font-family: Arial, sans-serif; margin: 20px; background-color: #f5f5f5; }"
+                  ".container { max-width: 500px; margin: 0 auto; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }"
+                  "h1 { color: #2e7d32; text-align: center; }"
+                  "label { display: block; margin: 15px 0 5px; font-weight: bold; }"
+                  "input { width: 100%; padding: 10px; margin: 5px 0; border: 1px solid #ddd; border-radius: 5px; box-sizing: border-box; }"
+                  "button { background-color: #4CAF50; color: white; padding: 12px 20px; border: none; border-radius: 5px; cursor: pointer; width: 100%; font-size: 16px; margin-top: 15px; }"
+                  "button:hover { background-color: #45a049; }"
+                  ".status { padding: 10px; margin: 10px 0; border-radius: 5px; text-align: center; }"
+                  ".success { background-color: #d4edda; color: #155724; }"
+                  ".error { background-color: #f8d7da; color: #721c24; }"
+                  "</style>"
+                  "</head>"
+                  "<body>"
+                  "<div class='container'>"
+                  "<h1>🌱家庭绿植养护系统WiFi配置</h1>"
+                  "<form id='wifiForm'>"
+                  "<label for='ssid'>WiFi名称 (SSID):</label>"
+                  "<input type='text' id='ssid' name='ssid' required placeholder='输入WiFi名称'>"
+                  "<label for='password'>WiFi密码:</label>"
+                  "<input type='password' id='password' name='password' required placeholder='输入WiFi密码'>"
+                  "<button type='submit'>保存配置</button>"
+                  "</form>"
+                  "<div id='status'></div>"
+                  "<script>"
+                  "document.getElementById('wifiForm').addEventListener('submit', function(e) {"
+                  "  e.preventDefault();"
+                  "  var formData = new FormData(this);"
+                  "  fetch('/config/save', {"
+                  "    method: 'POST',"
+                  "    body: formData"
+                  "  })"
+                  "  .then(function(response) { return response.json(); })"
+                  "  .then(function(data) {"
+                  "    var statusDiv = document.getElementById('status');"
+                  "    if (data.status === 'success') {"
+                  "      statusDiv.innerHTML = \"<div class='status success'>✅ \" + data.message + \"</div>\";"
+                  "      setTimeout(function() { alert('配置保存成功！设备将在5秒后重启...'); }, 1000);"
+                  "    } else {"
+                  "      statusDiv.innerHTML = \"<div class='status error'>❌ \" + data.message + \"</div>\";"
+                  "    }"
+                  "  })"
+                  "  .catch(function(error) {"
+                  "    document.getElementById('status').innerHTML = \"<div class='status error'>❌ 网络错误，请重试</div>\";"
+                  "  });"
+                  "});"
+                  "</script>"
+                  "</div>"
+                  "</body>"
+                  "</html>";
+    server.send(200, "text/html", html);
+  });
+
+  server.on("/config/save", HTTP_POST, []() {
+    if (server.hasArg("ssid") && server.hasArg("password")) {
+      String ssid = server.arg("ssid");
+      String password = server.arg("password");
+      
+      if (ssid.length() > 0 && password.length() > 0) {
+        if (saveWiFiConfig(ssid.c_str(), password.c_str())) {
+          String jsonResponse = "{\"status\":\"success\",\"message\":\"WiFi配置保存成功，设备将在5秒后重启\"}";
+          server.send(200, "application/json", jsonResponse);
+          
+          // 延迟重启，让客户端收到响应
+          delay(5000);
+          ESP.restart();
+        } else {
+          String jsonResponse = "{\"status\":\"error\",\"message\":\"保存配置失败\"}";
+          server.send(500, "application/json", jsonResponse);
+        }
+      } else {
+        String jsonResponse = "{\"status\":\"error\",\"message\":\"WiFi名称和密码不能为空\"}";
+        server.send(400, "application/json", jsonResponse);
+      }
+    } else {
+      String jsonResponse = "{\"status\":\"error\",\"message\":\"缺少必要参数\"}";
+      server.send(400, "application/json", jsonResponse);
+    }
+  });
+
+  server.on("/config/reset", []() {
+    resetWiFiConfig();
+    String jsonResponse = "{\"status\":\"success\",\"message\":\"WiFi配置已重置，设备将在5秒后重启\"}";
+    server.send(200, "application/json", jsonResponse);
+    
+    // 延迟重启，让客户端收到响应
+    delay(5000);
+    ESP.restart();
+  });
+
+  server.on("/config/status", []() {
+    StaticJsonDocument<256> doc;
+    doc["configured"] = wifiConfig.configured;
+    doc["ssid"] = wifiConfig.configured ? wifiConfig.ssid : "";
+    doc["isAPMode"] = isAPMode;
+    doc["ip"] = isAPMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
+    
+    String jsonResponse;
+    serializeJson(doc, jsonResponse);
+    sendJsonWithCors(jsonResponse);
+  });
+
   // 添加favicon.ico处理，避免404错误
   server.on("/favicon.ico", []() {
     server.send(404, "text/plain", "Not Found");
