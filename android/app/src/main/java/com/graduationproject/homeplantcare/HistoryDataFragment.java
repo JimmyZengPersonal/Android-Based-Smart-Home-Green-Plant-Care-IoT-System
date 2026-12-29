@@ -139,7 +139,7 @@ public class HistoryDataFragment extends Fragment {
         }
 
         new Thread(() -> {
-            List<PlantDataDao.HistoryData> dataList = plantDataDao.getHistoryDataWithTimestamp();
+            List<PlantData> dataList = plantDataDao.getHistoryDataWithTimestamp();
 
             if (getActivity() != null) {
                 getActivity().runOnUiThread(() -> {
@@ -161,7 +161,7 @@ public class HistoryDataFragment extends Fragment {
         }
 
         new Thread(() -> {
-            List<PlantDataDao.HistoryData> dataList = plantDataDao.getHistoryDataWithTimestamp();
+            List<PlantData> dataList = plantDataDao.getHistoryDataWithTimestamp();
 
             if (getActivity() != null) {
                 getActivity().runOnUiThread(() -> {
@@ -203,7 +203,7 @@ public class HistoryDataFragment extends Fragment {
         lightChart.setVisibility(View.GONE);
     }
 
-    private void showChartsFromLocal(List<PlantDataDao.HistoryData> dataList) {
+    private void showChartsFromLocal(List<PlantData> dataList) {
         emptyTextView.setVisibility(View.GONE);
         tempChart.setVisibility(View.VISIBLE);
         humidityChart.setVisibility(View.VISIBLE);
@@ -211,7 +211,7 @@ public class HistoryDataFragment extends Fragment {
         lightChart.setVisibility(View.VISIBLE);
 
         final List<String> labels = new ArrayList<>();
-        for (PlantDataDao.HistoryData data : dataList) {
+        for (PlantData data : dataList) {
             labels.add(formatTimestamp(data.getTimestamp()));
         }
 
@@ -221,7 +221,7 @@ public class HistoryDataFragment extends Fragment {
         setupLightChart(dataList, labels);
     }
 
-    private void setupTempChart(List<PlantDataDao.HistoryData> dataList, List<String> labels) {
+    private void setupTempChart(List<PlantData> dataList, List<String> labels) {
         ArrayList<Entry> entries = new ArrayList<>();
         ArrayList<Entry> minThresholdEntries = new ArrayList<>();
         ArrayList<Entry> maxThresholdEntries = new ArrayList<>();
@@ -269,7 +269,7 @@ public class HistoryDataFragment extends Fragment {
         tempChart.invalidate();
     }
 
-    private void setupHumidityChart(List<PlantDataDao.HistoryData> dataList, List<String> labels) {
+    private void setupHumidityChart(List<PlantData> dataList, List<String> labels) {
         ArrayList<Entry> entries = new ArrayList<>();
         ArrayList<Entry> minThresholdEntries = new ArrayList<>();
         ArrayList<Entry> maxThresholdEntries = new ArrayList<>();
@@ -317,7 +317,7 @@ public class HistoryDataFragment extends Fragment {
         humidityChart.invalidate();
     }
 
-    private void setupSoilChart(List<PlantDataDao.HistoryData> dataList, List<String> labels) {
+    private void setupSoilChart(List<PlantData> dataList, List<String> labels) {
         ArrayList<Entry> entries = new ArrayList<>();
         ArrayList<Entry> minThresholdEntries = new ArrayList<>();
         ArrayList<Entry> maxThresholdEntries = new ArrayList<>();
@@ -362,7 +362,7 @@ public class HistoryDataFragment extends Fragment {
         soilChart.invalidate();
     }
 
-    private void setupLightChart(List<PlantDataDao.HistoryData> dataList, List<String> labels) {
+    private void setupLightChart(List<PlantData> dataList, List<String> labels) {
         ArrayList<Entry> entries = new ArrayList<>();
         ArrayList<Entry> minThresholdEntries = new ArrayList<>();
         ArrayList<Entry> maxThresholdEntries = new ArrayList<>();
@@ -442,30 +442,20 @@ public class HistoryDataFragment extends Fragment {
         chart.getLegend().setEnabled(true);
     }
 
-    private String formatTimestamp(String timestamp) {
-        if (timestamp == null || timestamp.isEmpty()) {
+    private String formatTimestamp(long timestamp) {
+        if (timestamp == 0) {
             return "";
         }
         try {
-            SimpleDateFormat inputFormat;
+            SimpleDateFormat inputFormat = new SimpleDateFormat("yyyyMMddHHmmss", Locale.getDefault());
             SimpleDateFormat outputFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault());
-
-            if (timestamp.contains("T")) {
-                inputFormat = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.getDefault());
-                inputFormat.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
-            } else if (timestamp.length() == 14) {
-                inputFormat = new SimpleDateFormat("yyyyMMddHHmmss", Locale.getDefault());
-            } else {
-                inputFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
-            }
-
-            Date date = inputFormat.parse(timestamp);
+            Date date = inputFormat.parse(String.valueOf(timestamp));
             if (date != null) {
                 return outputFormat.format(date);
             }
         } catch (ParseException e) {
             e.printStackTrace();
         }
-        return timestamp;
+        return String.valueOf(timestamp);
     }
 }
