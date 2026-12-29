@@ -5,7 +5,7 @@
     <string name="nav_control">控制</string>
     <string name="nav_settings">设置</string>
 
-    <string name="fragment_data_title">实时数据</string>
-    <string name="fragment_control_title">水泵控制</string>
-    <string name="fragment_settings_title">系统设置</string>
+<!--    <string name="fragment_data_title">实时数据</string>-->
+<!--    <string name="fragment_control_title">系统控制</string>-->
+<!--    <string name="fragment_settings_title">系统设置</string>-->
 </resources>

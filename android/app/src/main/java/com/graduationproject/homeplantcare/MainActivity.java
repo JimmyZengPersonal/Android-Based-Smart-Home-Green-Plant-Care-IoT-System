@@ -5,6 +5,7 @@ import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentTransaction;
 
 import android.os.Bundle;
+import android.os.Handler;
 import android.text.TextUtils;
 
 import com.google.android.material.bottomnavigation.BottomNavigationView;
@@ -21,6 +22,11 @@ public class MainActivity extends AppCompatActivity {
     private boolean isServerConnected = false;
     private String currentServerUrl = "";
 
+    private Handler handler;
+    private Runnable autoFetchRunnable;
+    private PlantDataDao plantDataDao;
+    private PlantDatabaseHelper dbHelper;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -29,8 +35,33 @@ public class MainActivity extends AppCompatActivity {
         initFragments();
         setupBottomNavigation();
 
+        handler = new Handler();
+        dbHelper = new PlantDatabaseHelper(this);
+        plantDataDao = new PlantDataDao(dbHelper);
+
         if (savedInstanceState == null) {
             showFragment(dataFragment);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        startAutoFetch();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        stopAutoFetch();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        stopAutoFetch();
+        if (dbHelper != null) {
+            dbHelper.close();
         }
     }
 
@@ -101,5 +132,46 @@ public class MainActivity extends AppCompatActivity {
         } else {
             isServerConnected = false;
         }
+    }
+
+    private void startAutoFetch() {
+        stopAutoFetch();
+
+        autoFetchRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (!TextUtils.isEmpty(currentServerUrl)) {
+                    fetchData();
+                }
+                handler.postDelayed(this, 5000);
+            }
+        };
+        handler.postDelayed(autoFetchRunnable, 5000);
+    }
+
+    private void stopAutoFetch() {
+        if (autoFetchRunnable != null) {
+            handler.removeCallbacks(autoFetchRunnable);
+        }
+    }
+
+    private void fetchData() {
+        String url = currentServerUrl;
+        if (TextUtils.isEmpty(url)) {
+            return;
+        }
+
+        ApiClient.fetchSensorData(url, new ApiClient.ApiCallback() {
+            @Override
+            public void onSuccess(PlantData data) {
+                new Thread(() -> {
+                    plantDataDao.insertData(data);
+                }).start();
+            }
+
+            @Override
+            public void onFailure(String error) {
+            }
+        });
     }
 }
