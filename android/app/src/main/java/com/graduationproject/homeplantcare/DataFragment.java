@@ -2,8 +2,6 @@ package com.graduationproject.homeplantcare;
 
 import android.graphics.Color;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -18,9 +16,6 @@ import androidx.fragment.app.Fragment;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
-
-import com.graduationproject.homeplantcare.PlantDatabaseHelper;
-import com.graduationproject.homeplantcare.PlantDataDao;
 
 public class DataFragment extends Fragment {
     private TextView temperatureTextView;
@@ -41,9 +36,6 @@ public class DataFragment extends Fragment {
     private Button refreshButton;
 
     private String serverUrl = "";
-    private PlantDatabaseHelper dbHelper;//
-    private PlantDataDao plantDataDao;//
-
 
     private String getServerUrl() {
         if (getActivity() != null && getActivity() instanceof MainActivity) {
@@ -74,8 +66,6 @@ public class DataFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         initViews(view);
-        dbHelper = new PlantDatabaseHelper(requireContext());//
-        plantDataDao = new PlantDataDao(dbHelper);//
         if (!serverUrl.isEmpty()) {
             fetchData();
         }
