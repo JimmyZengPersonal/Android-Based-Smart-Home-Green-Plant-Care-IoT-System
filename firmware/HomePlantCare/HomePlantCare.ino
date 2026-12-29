@@ -3,10 +3,19 @@
 #include <WebServer.h>
 #include <ArduinoJson.h>
 #include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
 
-// Wi-Fi 配置
+// Wi-Fi 配置 - 客户端模式
 const char* ssid = "YOUR_WIFI_SSID";
 const char* password = "YOUR_WIFI_PASSWORD";
+
+// AP模式配置
+const char* ap_ssid = "ESP32_Plant";
+const char* ap_password = "YOUR_AP_PASSWORD";
+const IPAddress ap_ip(192, 168, 4, 1);
+const IPAddress ap_gateway(192, 168, 4, 1);
+const IPAddress ap_subnet(255, 255, 255, 0);
 
 // DHT 配置
 #define DHTPIN 4
@@ -23,6 +32,14 @@ DHT dht(DHTPIN, DHTTYPE);
 #define BH1750_SCL_PIN 22     // I2C SCL引脚
 #define BH1750_ADDR 0x23      // I2C地址（ADDR引脚悬空）
 
+// OLED 显示屏配置
+#define SCREEN_WIDTH 128      // OLED显示宽度（像素）
+#define SCREEN_HEIGHT 64      // OLED显示高度（像素）
+#define OLED_RESET -1         // 复位引脚（-1表示共用Arduino复位引脚）
+#define OLED_SDA 21           // OLED SDA引脚（与BH1750共用）
+#define OLED_SCL 22           // OLED SCL引脚（与BH1750共用）
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+
 // 继电器配置
 #define RELAY_PIN 27          // 使用GPIO27控制继电器
 
@@ -36,6 +53,9 @@ float lightLevel = 0;          // 光照强度（lux）
 int soilMoistureRaw = 0;       // 原始ADC值（0-4095）
 int soilMoisturePercent = 0;   // 转换为百分比（0-100%）
 unsigned long lastUpdate = 0;
+
+// 连接模式标志
+bool isAPMode = false;         // true = AP模式, false = 客户端模式
 
 // 水泵控制变量
 bool pumpAutoMode = false;     // 是否自动模式
@@ -79,6 +99,48 @@ void sendJsonWithCors(String jsonResponse) {
   server.sendHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
   server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
   server.send(200, "application/json", jsonResponse);
+}
+
+// 获取传感器数据的JSON字符串（供/data接口使用）
+String getSensorDataJson() {
+  StaticJsonDocument<512> doc;
+  
+  // 环境传感器数据
+  doc["temperature"] = temperature;
+  doc["humidity"] = humidity;
+  doc["lightLevel"] = lightLevel;
+  doc["soilMoistureRaw"] = soilMoistureRaw;
+  doc["soilMoisturePercent"] = soilMoisturePercent;
+  doc["soilStatus"] = getSoilStatus();
+  doc["lightSensorStatus"] = getLightStatus();
+  
+  // 环境阈值设置
+  doc["tempMinThreshold"] = tempMinThreshold;
+  doc["tempMaxThreshold"] = tempMaxThreshold;
+  doc["humidityMinThreshold"] = humidityMinThreshold;
+  doc["humidityMaxThreshold"] = humidityMaxThreshold;
+  
+  // 设备状态
+  doc["pumpStatus"] = pumpStatus ? "ON" : "OFF";
+  doc["pumpAutoMode"] = pumpAutoMode;
+  doc["pumpThreshold"] = pumpThreshold;
+  doc["pumpDuration"] = pumpDuration;
+  doc["lightStatus"] = lightStatus ? "ON" : "OFF";
+  doc["lightAutoMode"] = lightAutoMode;
+  doc["lightThreshold"] = lightThreshold;
+  doc["lightDuration"] = lightDuration;
+  doc["climateStatus"] = climateStatus ? "ON" : "OFF";
+  doc["climateAutoMode"] = climateAutoMode;
+  doc["climateDuration"] = climateDuration;
+  
+  // 添加时间戳和IP信息
+  doc["timestamp"] = millis() / 1000;
+  doc["ip"] = isAPMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
+  doc["status"] = "success";
+  
+  String jsonResponse;
+  serializeJson(doc, jsonResponse);
+  return jsonResponse;
 }
 
 // 初始化BH1750
@@ -920,39 +982,13 @@ void handleData() {
   // 控制温湿度控制器（如果是自动模式）
   controlClimate();
   
-  // 使用ArduinoJson库创建JSON响应
-  StaticJsonDocument<512> doc;
-  doc["temperature"] = temperature;
-  doc["humidity"] = humidity;
-  doc["lightLevel"] = lightLevel;
-  doc["soilMoistureRaw"] = soilMoistureRaw;
-  doc["soilMoisturePercent"] = soilMoisturePercent;
-  doc["soilStatus"] = getSoilStatus();
-  doc["lightSensorStatus"] = getLightStatus();
-  doc["pumpStatus"] = pumpStatus ? "ON" : "OFF";
-  doc["pumpAutoMode"] = pumpAutoMode;
-  doc["pumpThreshold"] = pumpThreshold;
-  doc["pumpDuration"] = pumpDuration;
-  doc["lightStatus"] = lightStatus ? "ON" : "OFF";
-  doc["lightAutoMode"] = lightAutoMode;
-  doc["lightThreshold"] = lightThreshold;
-  doc["lightDuration"] = lightDuration;
-  doc["climateStatus"] = climateStatus ? "ON" : "OFF";
-  doc["climateAutoMode"] = climateAutoMode;
-  doc["tempMinThreshold"] = tempMinThreshold;
-  doc["tempMaxThreshold"] = tempMaxThreshold;
-  doc["humidityMinThreshold"] = humidityMinThreshold;
-  doc["humidityMaxThreshold"] = humidityMaxThreshold;
-  doc["climateDuration"] = climateDuration;
-  doc["timestamp"] = millis() / 1000;
-  doc["ip"] = WiFi.localIP().toString();
-  doc["status"] = "success";
-  
-  String jsonResponse;
-  serializeJson(doc, jsonResponse);
+  // 使用统一的JSON生成函数
+  String jsonResponse = getSensorDataJson();
   
   // 添加CORS头
   server.sendHeader("Access-Control-Allow-Origin", "*");
+  server.sendHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
   server.send(200, "application/json", jsonResponse);
 }
 
@@ -1031,15 +1067,30 @@ void setup() {
   digitalWrite(RELAY_PIN, HIGH);  // 初始关闭水泵（高电平）
   Serial.println("✅ 继电器初始化完成");
   
-  // 连接Wi-Fi
-  WiFi.mode(WIFI_STA);  // 设置为客户端模式
+  // 初始化OLED显示屏
+  if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
+    Serial.println("❌ OLED显示屏初始化失败");
+  } else {
+    Serial.println("✅ OLED显示屏初始化完成");
+    display.clearDisplay();
+    display.setTextSize(1);
+    display.setTextColor(SSD1306_WHITE);
+    display.setCursor(0, 0);
+    display.println("HomePlantCare");
+    display.println("Initializing...");
+    display.display();
+  }
+  
+  // 尝试连接Wi-Fi（客户端模式）
+  Serial.println("\n📡 尝试连接Wi-Fi...");
+  WiFi.mode(WIFI_STA);
   WiFi.begin(ssid, password);
   
   Serial.print("连接Wi-Fi: ");
   Serial.println(ssid);
   
   int attempts = 0;
-  while (WiFi.status() != WL_CONNECTED && attempts < 10) {
+  while (WiFi.status() != WL_CONNECTED && attempts < 20) {
     delay(500);
     Serial.print(".");
     attempts++;
@@ -1047,19 +1098,63 @@ void setup() {
   
   Serial.println();
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.println("✅ Wi-Fi连接成功");
+    // 客户端模式连接成功
+    isAPMode = false;
+    Serial.println("✅ Wi-Fi连接成功（客户端模式）");
     Serial.print("📱 IP地址: ");
     Serial.println(WiFi.localIP());
     Serial.print("📶 信号强度: ");
     Serial.print(WiFi.RSSI());
     Serial.println(" dBm");
+    
+    // 更新OLED显示屏 - 客户端模式
+    display.clearDisplay();
+    display.setTextSize(1);
+    display.setTextColor(SSD1306_WHITE);
+    display.setCursor(0, 0);
+    display.println("Mode: Client");
+    display.println("----------------");
+    display.print("IP: ");
+    display.println(WiFi.localIP());
+    display.println("");
+    display.print("WiFi: ");
+    display.println(ssid);
+    display.print("Pwd: ");
+    display.println(password);
+    display.display();
   } else {
+    // 客户端模式失败，启动AP模式
+    isAPMode = true;
     Serial.println("❌ Wi-Fi连接失败");
-    // 尝试使用AP模式
-    Serial.println("启动AP模式...");
-    WiFi.softAP("ESP32_Plant", "YOUR_AP_PASSWORD");
-    Serial.print("AP IP地址: ");
+    Serial.println("🔄 启动AP模式...");
+    
+    WiFi.mode(WIFI_AP);
+    WiFi.softAPConfig(ap_ip, ap_gateway, ap_subnet);
+    WiFi.softAP(ap_ssid, ap_password);
+    
+    Serial.println("✅ AP模式启动成功");
+    Serial.print("📱 AP名称: ");
+    Serial.println(ap_ssid);
+    Serial.print("🔑 AP密码: ");
+    Serial.println(ap_password);
+    Serial.print("🌐 AP IP地址: ");
     Serial.println(WiFi.softAPIP());
+    
+    // 更新OLED显示屏 - AP模式
+    display.clearDisplay();
+    display.setTextSize(1);
+    display.setTextColor(SSD1306_WHITE);
+    display.setCursor(0, 0);
+    display.println("Mode: AP");
+    display.println("----------------");
+    display.print("IP: ");
+    display.println(WiFi.softAPIP());
+    display.println("");
+    display.print("AP Name: ");
+    display.println(ap_ssid);
+    display.print("AP Pwd: ");
+    display.println(ap_password);
+    display.display();
   }
   
   // 设置服务器路由
@@ -1324,7 +1419,6 @@ void loop() {
     // 更新传感器数据
     updateSensorData();
     
-    Serial.print("传感器更新: ");
     Serial.print("["); 
     Serial.print(millis() / 1000);
     Serial.print("s] ");
@@ -1334,28 +1428,20 @@ void loop() {
     Serial.print("湿度: ");
     Serial.print(humidity, 1);
     Serial.print("%, ");
-    Serial.print("土壤湿度: ");
-    Serial.print(soilMoistureRaw);
-    Serial.print(" (");
+    Serial.print("土壤: ");
     Serial.print(soilMoisturePercent);
-    Serial.print("%) - ");
-    Serial.print(getSoilStatus());
-    Serial.print(", 光照: ");
+    Serial.print("%, 光照: ");
     Serial.print(lightLevel, 1);
-    Serial.print(" lux - ");
-    Serial.print(getLightStatus());
-    Serial.print(" | 水泵: ");
+    Serial.print(" lux | 水泵: ");
     Serial.print(pumpStatus ? "ON" : "OFF");
-    Serial.print(" | 模式: ");
-    Serial.print(pumpAutoMode ? "自动" : "手动");
     Serial.print(" | 补光灯: ");
     Serial.print(lightStatus ? "ON" : "OFF");
-    Serial.print(" | 补光模式: ");
-    Serial.print(lightAutoMode ? "自动" : "手动");
-    Serial.print(" | 温湿度控制器: ");
+    Serial.print(" | 温湿度控制: ");
     Serial.print(climateStatus ? "ON" : "OFF");
-    Serial.print(" | 温湿度模式: ");
-    Serial.println(climateAutoMode ? "自动" : "手动");
+    Serial.print(" | 模式: ");
+    Serial.print(isAPMode ? "AP" : "STA");
+    Serial.print(" | IP: ");
+    Serial.println(isAPMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString());
     
     lastSensorPrint = millis();
   }
