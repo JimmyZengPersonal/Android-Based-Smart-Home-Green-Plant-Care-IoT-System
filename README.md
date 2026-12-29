@@ -1,6 +1,20 @@
 # 基于 Android 的家庭绿植智能养护系统
 
 > 本科毕业设计项目 · IoT 三端架构（ESP32 硬件端 + Node.js 服务端 + Android 移动端）
+> 配套毕业论文《基于 Android 的家庭绿植智能养护系统移动端设计与实现》
+
+**毕业设计题目**
+
+- 中文：基于 Android 的家庭绿植智能养护系统移动端设计与实现
+- 英文：Design and Implementation of a Mobile Terminal for Intelligent Home Green Plant Maintenance System Based on Android
+
+**作者与仓库**
+
+本项目是本论文作者本人的毕业设计项目，仓库包含毕业论文与硬件端、服务端、移动端三端的全部源代码及迭代历史。
+
+- 作者 GitHub 账号：[@JimmyZengPersonal](https://github.com/JimmyZengPersonal)
+- 仓库地址：<https://github.com/JimmyZengPersonal/Android-Based-Smart-Home-Green-Plant-Care-IoT-System>
+- 论文原文：[`docs/基于Android的家庭绿植智能养护系统移动端设计与实现.docx`](docs/基于Android的家庭绿植智能养护系统移动端设计与实现.docx)
 
 系统通过 ESP32 采集家庭绿植环境的**温度、湿度、土壤湿度、光照强度**，在本地 OLED 屏幕上实时显示，并通过 HTTP 提供数据与控制接口；Node.js 服务端定时轮询设备、把数据写入 MySQL 并提供历史数据接口；Android 客户端负责数据展示、远程手动控制与阈值设置，并能在设备 AP 直连与家庭局域网两种模式下工作。
 
