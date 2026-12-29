@@ -36,3 +36,6 @@ yarn-error.log*
 _archive/
 # 已生成的 Release APK 保留在本地 release/ 目录，需要分享时可挂到 GitHub Releases
 release/
+
+# ==================== Office 临时文件 ====================
+~$*
