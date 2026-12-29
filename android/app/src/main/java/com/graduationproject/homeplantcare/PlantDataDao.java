@@ -37,7 +37,7 @@ public class PlantDataDao {
         long id = db.insert(PlantDatabaseHelper.TABLE_NAME, null, values);
         Log.d(TAG, "Inserted data with id: " + id);
         return id;
-    }
+    }//
 
     public List<PlantData> getAllData() {
         List<PlantData> dataList = new ArrayList<>();
@@ -65,7 +65,7 @@ public class PlantDataDao {
             cursor.close();
         }
         return dataList;
-    }
+    }//
 
     public List<PlantData> getRecentData(int limit) {
         List<PlantData> dataList = new ArrayList<>();
@@ -93,7 +93,7 @@ public class PlantDataDao {
             cursor.close();
         }
         return dataList;
-    }
+    }//
 
     public List<HistoryData> getHistoryDataWithTimestamp() {
         List<HistoryData> dataList = new ArrayList<>();

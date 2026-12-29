@@ -211,16 +211,7 @@ public class ClimateFragment extends Fragment {
         });
     }
 
-    public void setServerUrl(String url) {
-        this.serverUrl = url;
-        if (isAdded() && getView() != null) {
-            fetchData();
-        }
-    }
 
-    public void refreshData() {
-        fetchData();
-    }
 
     private void fetchData() {
         String url = getServerUrl();
