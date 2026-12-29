@@ -4,6 +4,8 @@ import android.util.Log;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.OkHttpClient;
@@ -484,6 +486,123 @@ public class ApiClient {
                         callback.onSuccess(message);
                     } catch (Exception e) {
                         callback.onSuccess("设置成功");
+                    }
+                } else {
+                    callback.onFailure("HTTP错误: " + response.code());
+                }
+                response.close();
+            }
+        });
+    }
+
+    public interface HistoryDataCallback {
+        void onSuccess(List<HistoryDataFromServer> dataList);
+        void onFailure(String error);
+    }
+
+    public static class HistoryDataFromServer {
+        private int id;
+        private String timestamp;
+        private float temperature;
+        private float humidity;
+        private float lightLevel;
+        private int soilMoistureRaw;
+        private int soilMoisturePercent;
+        private String soilStatus;
+        private String lightSensorStatus;
+        private int pumpThreshold;
+        private int lightThreshold;
+        private float tempMinThreshold;
+        private float tempMaxThreshold;
+        private float humidityMinThreshold;
+        private float humidityMaxThreshold;
+
+        public int getId() { return id; }
+        public void setId(int id) { this.id = id; }
+        public String getTimestamp() { return timestamp; }
+        public void setTimestamp(String timestamp) { this.timestamp = timestamp; }
+        public float getTemperature() { return temperature; }
+        public void setTemperature(float temperature) { this.temperature = temperature; }
+        public float getHumidity() { return humidity; }
+        public void setHumidity(float humidity) { this.humidity = humidity; }
+        public float getLightLevel() { return lightLevel; }
+        public void setLightLevel(float lightLevel) { this.lightLevel = lightLevel; }
+        public int getSoilMoistureRaw() { return soilMoistureRaw; }
+        public void setSoilMoistureRaw(int soilMoistureRaw) { this.soilMoistureRaw = soilMoistureRaw; }
+        public int getSoilMoisturePercent() { return soilMoisturePercent; }
+        public void setSoilMoisturePercent(int soilMoisturePercent) { this.soilMoisturePercent = soilMoisturePercent; }
+        public String getSoilStatus() { return soilStatus; }
+        public void setSoilStatus(String soilStatus) { this.soilStatus = soilStatus; }
+        public String getLightSensorStatus() { return lightSensorStatus; }
+        public void setLightSensorStatus(String lightSensorStatus) { this.lightSensorStatus = lightSensorStatus; }
+        public int getPumpThreshold() { return pumpThreshold; }
+        public void setPumpThreshold(int pumpThreshold) { this.pumpThreshold = pumpThreshold; }
+        public int getLightThreshold() { return lightThreshold; }
+        public void setLightThreshold(int lightThreshold) { this.lightThreshold = lightThreshold; }
+        public float getTempMinThreshold() { return tempMinThreshold; }
+        public void setTempMinThreshold(float tempMinThreshold) { this.tempMinThreshold = tempMinThreshold; }
+        public float getTempMaxThreshold() { return tempMaxThreshold; }
+        public void setTempMaxThreshold(float tempMaxThreshold) { this.tempMaxThreshold = tempMaxThreshold; }
+        public float getHumidityMinThreshold() { return humidityMinThreshold; }
+        public void setHumidityMinThreshold(float humidityMinThreshold) { this.humidityMinThreshold = humidityMinThreshold; }
+        public float getHumidityMaxThreshold() { return humidityMaxThreshold; }
+        public void setHumidityMaxThreshold(float humidityMaxThreshold) { this.humidityMaxThreshold = humidityMaxThreshold; }
+    }
+
+    public static void fetchHistoryData(String serverUrl, int limit, HistoryDataCallback callback) {
+        String url = serverUrl + "/api/environment?limit=" + limit;
+
+        Request request = new Request.Builder()
+                .url(url)
+                .get()
+                .build();
+
+        client.newCall(request).enqueue(new Callback() {
+            @Override
+            public void onFailure(Call call, IOException e) {
+                Log.e(TAG, "获取历史数据失败: " + e.getMessage());
+                callback.onFailure("网络请求失败: " + e.getMessage());
+            }
+
+            @Override
+            public void onResponse(Call call, Response response) throws IOException {
+                if (response.isSuccessful()) {
+                    String jsonData = response.body().string();
+                    Log.d(TAG, "历史数据响应: " + jsonData);
+
+                    try {
+                        JsonObject jsonObject = gson.fromJson(jsonData, JsonObject.class);
+                        if (jsonObject.has("status") && jsonObject.get("status").getAsString().equals("success")) {
+                            List<HistoryDataFromServer> dataList = new ArrayList<>();
+                            if (jsonObject.has("data") && jsonObject.get("data").isJsonArray()) {
+                                for (int i = 0; i < jsonObject.getAsJsonArray("data").size(); i++) {
+                                    JsonObject item = jsonObject.getAsJsonArray("data").get(i).getAsJsonObject();
+                                    HistoryDataFromServer data = new HistoryDataFromServer();
+                                    data.setId(item.has("id") ? item.get("id").getAsInt() : 0);
+                                    data.setTimestamp(item.has("timestamp") ? item.get("timestamp").getAsString() : "");
+                                    data.setTemperature(item.has("temperature") && !item.get("temperature").isJsonNull() ? item.get("temperature").getAsFloat() : 0f);
+                                    data.setHumidity(item.has("humidity") && !item.get("humidity").isJsonNull() ? item.get("humidity").getAsFloat() : 0f);
+                                    data.setLightLevel(item.has("lightLevel") && !item.get("lightLevel").isJsonNull() ? item.get("lightLevel").getAsFloat() : 0f);
+                                    data.setSoilMoistureRaw(item.has("soilMoistureRaw") && !item.get("soilMoistureRaw").isJsonNull() ? item.get("soilMoistureRaw").getAsInt() : 0);
+                                    data.setSoilMoisturePercent(item.has("soilMoisturePercent") && !item.get("soilMoisturePercent").isJsonNull() ? item.get("soilMoisturePercent").getAsInt() : 0);
+                                    data.setSoilStatus(item.has("soilStatus") && !item.get("soilStatus").isJsonNull() ? item.get("soilStatus").getAsString() : "normal");
+                                    data.setLightSensorStatus(item.has("lightSensorStatus") && !item.get("lightSensorStatus").isJsonNull() ? item.get("lightSensorStatus").getAsString() : "normal");
+                                    data.setPumpThreshold(item.has("pumpThreshold") && !item.get("pumpThreshold").isJsonNull() ? item.get("pumpThreshold").getAsInt() : 30);
+                                    data.setLightThreshold(item.has("lightThreshold") && !item.get("lightThreshold").isJsonNull() ? item.get("lightThreshold").getAsInt() : 200);
+                                    data.setTempMinThreshold(item.has("tempMinThreshold") && !item.get("tempMinThreshold").isJsonNull() ? item.get("tempMinThreshold").getAsFloat() : 18.0f);
+                                    data.setTempMaxThreshold(item.has("tempMaxThreshold") && !item.get("tempMaxThreshold").isJsonNull() ? item.get("tempMaxThreshold").getAsFloat() : 28.0f);
+                                    data.setHumidityMinThreshold(item.has("humidityMinThreshold") && !item.get("humidityMinThreshold").isJsonNull() ? item.get("humidityMinThreshold").getAsFloat() : 40.0f);
+                                    data.setHumidityMaxThreshold(item.has("humidityMaxThreshold") && !item.get("humidityMaxThreshold").isJsonNull() ? item.get("humidityMaxThreshold").getAsFloat() : 70.0f);
+                                    dataList.add(data);
+                                }
+                            }
+                            callback.onSuccess(dataList);
+                        } else {
+                            callback.onFailure("服务器返回错误");
+                        }
+                    } catch (Exception e) {
+                        Log.e(TAG, "解析历史数据失败: " + e.getMessage());
+                        callback.onFailure("数据解析失败: " + e.getMessage());
                     }
                 } else {
                     callback.onFailure("HTTP错误: " + response.code());
